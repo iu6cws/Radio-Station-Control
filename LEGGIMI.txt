@@ -1,0 +1,77 @@
+ROTOR PANEL - IU6CWS
+Display Waveshare ESP32-S3 7" + Mac: rotore GS-232, DX cluster con log MacLoggerDX, amplificatore SPE Expert.
+Pacchetto completo per ripristinare tutto da zero su un Mac.
+
+CONTENUTO (progetto PlatformIO completo)
+  src/main.cpp        programma del display
+  include/            map_data.h (coste) e dxcc_data.h (paesi), generati da tools/gen_data.py
+  platformio.ini      impostazioni di compilazione (cavo USB e WiFi)
+  tools/gen_data.py   rigenera i due file in include/ (serve solo se vuoi aggiornare mappa o paesi)
+  mac/                programmi per il Mac e installatore
+                        install.sh / Install.command   installa o riconfigura (porte USB, cluster, nominativo...)
+                        status.sh / Status.command     mostra se tutto gira e l'indirizzo IP del Mac
+                        uninstall.sh                   toglie l'avvio automatico
+                        gs232_bridge.py                ponte rotore        (porta di rete 4533)
+                        dx_cluster.py                  DX cluster + log    (porta di rete 4540)
+                        spe_bridge.py                  ponte amplificatore (porta di rete 4550)
+                        detect_ports.py                riconosce quale porta USB e' il rotore e quale l'amplificatore
+  .pio/               file temporanei di compilazione (si ricreano da soli, non servono nel backup)
+
+INSTALLARE SU UN MAC NUOVO
+  1. Copia questa cartella sul Mac (ad esempio sul Desktop).
+  2. Collega i cavi USB del controller del rotore e dell'amplificatore. Accendi l'amplificatore
+     (serve solo per riconoscere la porta da solo; si puo' anche scegliere a mano).
+  3. Apri il Terminale ed esegui:
+         cd ~/Desktop/Rotor_GS232B_v10/mac
+         bash install.sh
+     (oppure doppio clic su Install.command; se macOS lo blocca: tasto destro > Apri)
+     Se dice che manca python3: esegui   xcode-select --install   e poi ripeti.
+  4. Rispondi alle domande. Invio tiene il valore proposto tra parentesi:
+       - nominativo e locatore
+       - indirizzo e porta del DX cluster
+       - percorso del log di MacLoggerDX (di solito ~/Documents/MLDX_Logs/MacLoggerDX.sql)
+       - porta USB del rotore e dell'amplificatore: l'elenco mostra accanto a ogni porta
+         ROTORE / AMPLIFICATORE / SCONOSCIUTA. Scrivi il numero, oppure "no" per saltare.
+  5. Alla fine compare lo STATO: i tre programmi devono essere ATTIVO, e c'e' l'indirizzo IP del Mac.
+  6. Sul display: SETUP > "Computer IP" = quell'indirizzo > SAVE.
+  7. In MacLoggerDX (Settings > Rotor): Hamlib NET rotctld, 127.0.0.1 porta 4533.
+  8. Fissa l'indirizzo IP del Mac sul router (riserva DHCP), cosi' non cambia.
+
+  Tutto parte da solo a ogni login del Mac.
+  Se macOS chiede di consentire connessioni in entrata per Python: premi Consenti.
+  Se in ~/gs232/cluster.log compare "Operation not permitted":
+  Impostazioni di Sistema > Privacy e sicurezza > Accesso completo al disco > aggiungi Python.
+
+CAMBIARE CONFIGURAZIONE (porte USB, cluster, nominativo)
+  Ripeti   bash install.sh : propone le risposte dell'ultima volta, cambi solo quello che serve.
+  La configurazione e' salvata in ~/gs232/config.env.
+  Se cambi presa USB il nome della porta puo' cambiare: ripeti l'installatore.
+
+COMANDI UTILI (nel Terminale)
+  Stato di tutto:               bash status.sh
+  Log rotore:                   tail -f ~/gs232/bridge.log
+  Log cluster:                  tail -f ~/gs232/cluster.log
+  Log amplificatore:            tail -f ~/gs232/spe.log
+  Fermare / riavviare un programma (bridge = rotore, cluster, spe = amplificatore):
+      launchctl unload ~/Library/LaunchAgents/com.gs232.spe.plist
+      launchctl load ~/Library/LaunchAgents/com.gs232.spe.plist
+  Togliere l'avvio automatico:  bash uninstall.sh
+  Aggiornare cty.csv a mano:    python3 ~/gs232/dx_cluster.py --update-cty
+
+AMPLIFICATORE (pagina TAURUS del display)
+  La porta USB dell'amplificatore la usa un programma alla volta.
+  MONITOR (pagina TAURUS > MORE): se e' ON il display sorveglia l'amplificatore da tutte le pagine
+  (avviso rosso di allarme, ON AIR sulla mappa, blocco rotazione in trasmissione) e la porta USB
+  resta sempre occupata. Per usare l'app SPE Expert Control: metti MONITOR su OFF ed esci dalla
+  pagina TAURUS (la porta si libera dopo circa 8 secondi).
+  TX LOCK: blocca la rotazione dal display mentre l'amplificatore trasmette.
+
+DISPLAY
+  Apri questa cartella in VS Code (PlatformIO) e premi Upload (cavo USB).
+  Via WiFi, dal terminale di VS Code:
+      pio run -e wifi -t upload --upload-port <indirizzo IP del display>
+  Sul display nuovo o azzerato: SETUP > WiFi, password, locatore (JN72ib), Computer IP.
+
+NOTE
+  - Il Mac deve essere acceso e con il login fatto: gli avvii automatici partono dopo il login.
+  - Usare un solo programma alla volta su ogni porta seriale.
