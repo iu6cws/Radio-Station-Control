@@ -868,6 +868,28 @@ static bool cxSplit(const String &l, String *p, int n) {
   return true;
 }
 
+// manda una riga allo script del cluster sul Mac e ritorna la risposta (una riga), "" se non risponde
+static String cxAsk(const String &req) {
+  if (WiFi.status() != WL_CONNECTED) return "";
+  WiFiClient c;
+  if (!c.connect(cfgHost.c_str(), CX_PORT, 1500)) return "";
+  c.setNoDelay(true);
+  c.print(req + "\n");
+  String line;
+  uint32_t t = millis();
+  while (millis() - t < 2500) {
+    while (c.available()) {
+      char ch = c.read();
+      if (ch == '\r') continue;
+      if (ch == '\n') { c.stop(); return line; }
+      if (line.length() < 160) line += ch;
+    }
+    delay(5);
+  }
+  c.stop();
+  return line;
+}
+
 // chiede l'elenco degli spot allo script sul Mac; ritorna false se non risponde
 static bool cxFetch() {
   if (WiFi.status() != WL_CONNECTED) return false;
@@ -1336,26 +1358,53 @@ static void tzBtn(int i, bool pressed, float prog = -1) {
 
 static void tzDrawButtons() { for (int i = 0; i < TZ_NB; i++) tzBtn(i, false); }
 
+// Le caselle e le barre si disegnano a pezzi di 128 punti in uno sprite piccolo in RAM interna e si mandano
+// allo schermo pezzo per pezzo (come gli strumenti della pagina METER). Prima si usava lo sprite 'clk' in PSRAM:
+// in trasmissione (4 letture al secondo) le copie PSRAM -> PSRAM rubavano banda al pannello RGB,
+// che legge l'immagine dalla stessa PSRAM, e la pagina sfarfallava.
+static LGFX_Sprite tzT(&lcd);
+static const int TZ_TW = 128, TZ_TH = 54;
+static int tzTState = 0;   // 0 = da creare, 1 = pronto, -1 = niente RAM (si usa clk come prima)
+template <class F> static void tzChunks(int x, int y, int w, int h, F draw) {
+  if (tzTState == 0) {
+    tzT.setPsram(false);
+    tzT.setColorDepth(16);
+    tzTState = tzT.createSprite(TZ_TW, TZ_TH) ? 1 : -1;
+  }
+  if (tzTState < 0) {   // ripiego: tutto in clk come prima
+    draw(clk, 0);
+    lcdClip(x, y, w, h);
+    clk.pushSprite(&lcd, x, y);
+    lcdUnclip();
+    return;
+  }
+  for (int ox = 0; ox < w; ox += TZ_TW) {
+    draw(tzT, ox);
+    lcdClip(x + ox, y, min(TZ_TW, w - ox), h);
+    tzT.pushSprite(&lcd, x + ox, y);
+  }
+  lcdUnclip();
+}
+
 // casella con etichetta piccola e valore grande
 static void tzTile(String &last, int x, int y, int w, int h, const char *lab, const String &val, uint16_t col, bool force) {
   String sig = String(lab) + "|" + val + "|" + col;
   if (!force && sig == last) return;
   last = sig;
-  clk.fillRect(0, 0, w, h, C_BG);
-  clk.fillRoundRect(0, 0, w, h, 8, C_PANEL);
-  clk.drawRoundRect(0, 0, w, h, 8, C_GRID);
-  clk.setTextDatum(textdatum_t::middle_center);
-  clk.setFont(&fonts::FreeSans9pt7b);
-  clk.setTextColor(C_DIM);
-  clk.drawString(lab, w / 2, 11);
-  if (val.length() > 30) clk.setFont(&fonts::FreeSansBold9pt7b);        // messaggi molto lunghi
-  else if (val.length() > 8) clk.setFont(&fonts::FreeSansBold12pt7b);
-  else clk.setFont(&fonts::FreeSansBold18pt7b);
-  clk.setTextColor(col);
-  clk.drawString(val, w / 2, h - 15);
-  lcdClip(x, y, w, h);
-  clk.pushSprite(&lcd, x, y);
-  lcdUnclip();
+  tzChunks(x, y, w, h, [&](LGFX_Sprite &s, int ox) {
+    s.fillRect(0, 0, s.width(), s.height(), C_BG);
+    s.fillRoundRect(-ox, 0, w, h, 8, C_PANEL);
+    s.drawRoundRect(-ox, 0, w, h, 8, C_GRID);
+    s.setTextDatum(textdatum_t::middle_center);
+    s.setFont(&fonts::FreeSans9pt7b);
+    s.setTextColor(C_DIM);
+    s.drawString(lab, w / 2 - ox, 11);
+    if (val.length() > 30) s.setFont(&fonts::FreeSansBold9pt7b);        // messaggi molto lunghi
+    else if (val.length() > 8) s.setFont(&fonts::FreeSansBold12pt7b);
+    else s.setFont(&fonts::FreeSansBold18pt7b);
+    s.setTextColor(col);
+    s.drawString(val, w / 2 - ox, h - 15);
+  });
 }
 
 static String tzNum(float v) { return (v == (int)v) ? String((int)v) : String(v, 1); }
@@ -1375,28 +1424,29 @@ static void tzBar(String &last, int y, const char *lab, float value, float minv,
   if (!force && sig == last) return;
   last = sig;
   const int BX = 110, BW = 520, BY = 2, BH = 26;
-  clk.fillRect(0, 0, 752, 48, C_BG);
-  clk.setTextDatum(textdatum_t::middle_left);
-  clk.setFont(&fonts::FreeSansBold12pt7b);
-  clk.setTextColor(C_DIM);
-  clk.drawString(lab, 0, BY + BH / 2);
-  clk.drawRect(BX - 2, BY - 2, BW + 4, BH + 4, C_GRID);
-  for (int i = 0; i < 40; i++) {
-    uint16_t c = i < on ? (i < amb ? C_GREEN : i < red ? C_AMBER : C_RED) : C_PANEL;
-    if (pk > on && i == pk - 1) c = C_TXT;
-    clk.fillRect(BX + i * (BW / 40) + 1, BY, BW / 40 - 2, BH, c);
-  }
-  clk.setFont(&fonts::FreeSans9pt7b);
-  clk.setTextColor(C_DIM);
-  clk.setTextDatum(textdatum_t::middle_center);
-  for (int q = 0; q <= 4; q++) clk.drawString(tzNum(minv + (maxv - minv) * q / 4), BX + q * BW / 4, 40);
-  clk.setFont(&fonts::FreeSansBold12pt7b);
-  clk.setTextColor(C_TXT);
-  clk.setTextDatum(textdatum_t::middle_right);
-  clk.drawString(txt, 752 - 2, BY + BH / 2);
-  lcdClip(24, y, 752, 48);
-  clk.pushSprite(&lcd, 24, y);
-  lcdUnclip();
+  tzChunks(24, y, 752, 48, [&](LGFX_Sprite &s, int ox) {
+    s.fillRect(0, 0, s.width(), s.height(), C_BG);
+    s.setTextDatum(textdatum_t::middle_left);
+    s.setFont(&fonts::FreeSansBold12pt7b);
+    s.setTextColor(C_DIM);
+    s.drawString(lab, -ox, BY + BH / 2);
+    s.drawRect(BX - 2 - ox, BY - 2, BW + 4, BH + 4, C_GRID);
+    for (int i = 0; i < 40; i++) {
+      int sx = BX + i * (BW / 40) + 1 - ox;
+      if (sx > s.width() || sx + BW / 40 < 0) continue;
+      uint16_t c = i < on ? (i < amb ? C_GREEN : i < red ? C_AMBER : C_RED) : C_PANEL;
+      if (pk > on && i == pk - 1) c = C_TXT;
+      s.fillRect(sx, BY, BW / 40 - 2, BH, c);
+    }
+    s.setFont(&fonts::FreeSans9pt7b);
+    s.setTextColor(C_DIM);
+    s.setTextDatum(textdatum_t::middle_center);
+    for (int q = 0; q <= 4; q++) s.drawString(tzNum(minv + (maxv - minv) * q / 4), BX + q * BW / 4 - ox, 40);
+    s.setFont(&fonts::FreeSansBold12pt7b);
+    s.setTextColor(C_TXT);
+    s.setTextDatum(textdatum_t::middle_right);
+    s.drawString(txt, 752 - 2 - ox, BY + BH / 2);
+  });
 }
 
 static void drawTaurus(bool force) {
@@ -2009,6 +2059,7 @@ static void wifiStart() {
 
 static void redrawAll();
 
+static void clusterScreen();
 static void settingsScreen() {
   FullScreen fs;
   String loc = cfgLoc, ssid = cfgSsid, pass = cfgPass, host = cfgHost, port = String(cfgPort);
@@ -2035,6 +2086,8 @@ static void settingsScreen() {
     lcd.setFont(&fonts::FreeSansBold9pt7b);
     lcd.setTextDatum(textdatum_t::middle_center);
     lcd.drawString("SCAN WIFI", 711, 152);
+    lcd.fillRoundRect(636, 258, 150, 52, 6, C_BTNB);
+    lcd.drawString("DX CLUSTER", 711, 284);
     lcd.fillRoundRect(400, 404, 180, 60, 8, C_GREEN);
     lcd.drawString("SAVE", 490, 434);
     lcd.fillRoundRect(600, 404, 180, 60, 8, C_RED);
@@ -2048,6 +2101,7 @@ static void settingsScreen() {
 
     int tx, ty; waitTap(tx, ty);
     if (tx >= 636 && tx < 786 && ty >= 126 && ty < 178) { pickNetwork(ssid); continue; }
+    if (tx >= 636 && tx < 786 && ty >= 258 && ty < 310) { clusterScreen(); continue; }
     if (ty >= 404 && ty < 464 && tx >= 600) return;
     if (ty >= 404 && ty < 464 && tx >= 400 && tx < 580) {
       double la, lo;
@@ -2081,6 +2135,88 @@ static void settingsScreen() {
         if (i == 4) editText("rotctld port (usually 4533)", port, 2);
       }
     }
+  }
+}
+
+// ------------------------------------------------------------------ nodo del DX cluster
+// Il nodo (indirizzo e porta telnet) lo usa dx_cluster.py sul Mac: lo chiediamo e lo cambiamo con NODE.
+static void clusterScreen() {
+  FullScreen fs;
+  String host, port, state = "asking the Mac...";
+  bool known = false, full = true;
+  auto ask = [&]() {
+    String r = cxAsk("NODE");
+    String p[4];
+    if (r.startsWith("NODE|") && cxSplit(r.substring(5), p, 3)) {
+      host = p[0]; port = p[1]; state = p[2]; known = true;
+    } else {
+      state = r.length() ? "old dx_cluster.py on the Mac: update it (mac/Install.command)"
+                         : "cluster script not reachable on " + cfgHost + ":" + String(CX_PORT);
+    }
+  };
+  ask();
+  while (true) {
+    if (full) {
+      full = false;
+      lcd.fillScreen(C_BG);
+      lcd.setFont(&fonts::FreeSansBold12pt7b);
+      lcd.setTextDatum(textdatum_t::top_left);
+      lcd.setTextColor(C_TXT);
+      lcd.drawString("DX CLUSTER NODE", 20, 14);
+      const char *lb[2] = {"Node address", "Telnet port"};
+      String vv[2] = {host, port};
+      for (int i = 0; i < 2; i++) {
+        int y = 70 + i * 70;
+        lcd.setFont(&fonts::FreeSans12pt7b);
+        lcd.setTextColor(C_DIM);
+        lcd.drawString(lb[i], 20, y + 14);
+        lcd.fillRoundRect(220, y, 560, 52, 6, C_PANEL);
+        lcd.drawRoundRect(220, y, 560, 52, 6, C_GRID);
+        lcd.setTextColor(C_TXT);
+        lcd.drawString(vv[i], 234, y + 14);
+      }
+      lcd.setFont(&fonts::FreeSans12pt7b);
+      lcd.setTextColor(C_DIM);
+      lcd.drawString("Status", 20, 234);
+      uint16_t sc = state == "connected" ? lcd.color565(90, 220, 120) : state == "connecting" || state == "starting" ? C_AMBER : C_RED;
+      lcd.setFont(&fonts::FreeSansBold12pt7b);
+      lcd.setTextColor(sc);
+      lcd.drawString(state.substring(0, 44), 220, 234);
+      lcd.setFont(&fonts::Font2);
+      lcd.setTextColor(C_DIM);
+      lcd.drawString("Any telnet DX cluster node (DXSpider, AR-Cluster, CC Cluster...). The login is your call + \"-2\".", 20, 290);
+      lcd.drawString("SAVE: dx_cluster.py on the Mac connects to the new node and remembers it.", 20, 310);
+      lcd.setFont(&fonts::FreeSansBold9pt7b);
+      lcd.setTextDatum(textdatum_t::middle_center);
+      lcd.setTextColor(C_TXT);
+      lcd.fillRoundRect(20, 404, 180, 60, 8, C_BTN);
+      lcd.drawString("REFRESH", 110, 434);
+      lcd.fillRoundRect(400, 404, 180, 60, 8, known ? C_GREEN : C_BTN);
+      lcd.drawString("SAVE", 490, 434);
+      lcd.fillRoundRect(600, 404, 180, 60, 8, C_RED);
+      lcd.drawString("BACK", 690, 434);
+    }
+    int tx, ty; waitTap(tx, ty);
+    if (ty >= 404 && ty < 464) {
+      if (tx >= 600) return;
+      if (tx >= 20 && tx < 200) { state = "asking the Mac..."; ask(); full = true; continue; }
+      if (tx >= 400 && tx < 580 && known) {
+        int pn = port.toInt();
+        host.trim();
+        if (!host.length() || pn <= 0 || pn > 65535) { state = "address or port not valid"; full = true; continue; }
+        String r = cxAsk("NODE " + host + " " + String(pn));
+        if (r == "OK") {
+          delay(2500);    // il tempo di collegarsi al nodo nuovo
+          ask();
+          if (state == "connecting") { delay(2500); ask(); }
+          say("DX cluster: " + host + ":" + String(pn));
+        } else state = r.startsWith("ERR|") ? r.substring(4) : r.length() ? r : String("no reply from the Mac");
+        full = true;
+        continue;
+      }
+    }
+    if (tx >= 220 && tx < 780 && ty >= 70 && ty < 122 && known) { editText("DX cluster node address (e.g. dxc.example.net)", host, 0); full = true; }
+    if (tx >= 220 && tx < 780 && ty >= 140 && ty < 192 && known) { editText("DX cluster telnet port (e.g. 7000, 7300, 8000, 23)", port, 2); full = true; }
   }
 }
 

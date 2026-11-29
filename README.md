@@ -96,7 +96,7 @@ It talks to the same bridges as the display, so the display and the app can be u
 | Component | Port | Role |
 |---|---|---|
 | `mac/gs232_bridge.py` | 4533 | Replaces `rotctld`: speaks the Hamlib rotctld protocol to the display **and** to MacLoggerDX, and drives the GS-232 controller over USB serial (azimuth only, 0–450°). |
-| `mac/dx_cluster.py` | 4540 | Connects to a DX cluster node, resolves DXCC via `cty.csv` (country-files.com, auto-updated), computes heading/distance from the QTH, and checks each spot against the MacLoggerDX SQLite log (read-only). |
+| `mac/dx_cluster.py` | 4540 | Connects to a DX cluster node, resolves DXCC via `cty.csv` (country-files.com, auto-updated), computes heading/distance from the QTH, and checks each spot against the MacLoggerDX SQLite log (read-only). The node (address and telnet port) can be changed from the display: **MAP > SETUP > DX CLUSTER**; it is saved in `~/gs232/cluster_node.txt`. |
 | `mac/spe_bridge.py` | 4550 | Bridge to the SPE Expert amplifier using the SPE serial protocol. The USB port is opened only while the display needs it and released after a few idle seconds, so the official *SPE Expert Control* app can still be used. |
 | `mac/detect_ports.py` | – | Identifies which USB serial port is the rotator and which is the amplifier. |
 | `mac/install.sh` | – | Interactive installer: asks callsign, locator, cluster, log path and USB ports, then installs the three bridges as LaunchAgents (auto-start at login). |

@@ -109,3 +109,12 @@ Per tornare come prima: togli il filo e rimetti R114 (o un ponticello).
 Pagina METER: il pulsante PEP / AVG cambia la lettura dello strumento WATTS
 (PEP = valore piu' alto dell'ultimo secondo e mezzo, AVG = media dello stesso tempo).
 Il segno blu resta il picco.
+
+NODO DEL DX CLUSTER (pagina MAP > SETUP > DX CLUSTER)
+-----------------------------------------------------
+Indirizzo e porta telnet del nodo DX cluster si scelgono dal display:
+MAP > SETUP > DX CLUSTER, tocca l'indirizzo o la porta, poi SAVE.
+Lo script dx_cluster.py sul Mac si collega subito al nodo nuovo e lo ricorda
+(file ~/gs232/cluster_node.txt, vale piu' del nodo scelto durante l'installazione).
+Lo stato (connected / connecting / errore) si vede nella stessa schermata.
+Serve il dx_cluster.py aggiornato sul Mac: ripeti mac/Install.command.

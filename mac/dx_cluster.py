@@ -10,6 +10,12 @@
 #
 # Avvio:   python3 dx_cluster.py          (Ctrl+C per fermare)
 # Prova:   nc 127.0.0.1 4540   poi scrivi SPOTS e premi Invio
+#
+# Nodo del cluster: si sceglie dal display (MAP > SETUP > DX CLUSTER) o a mano con
+#   nc 127.0.0.1 4540   poi   NODE nome.del.nodo 7000
+# La scelta resta in ~/gs232/cluster_node.txt e vale piu' di --host/--port.
+#   NODE           risponde  NODE|nodo|porta|stato
+#   NODE h p       cambia nodo e si ricollega, risponde OK oppure ERR|motivo
 
 import argparse
 import io
@@ -295,6 +301,38 @@ def add_spot(freq, call, spotter, comment):
 
 
 # ---------------------------------------------------------------- cluster
+NODE_FILE = os.path.join(HOME, "gs232", "cluster_node.txt")
+node = [ARGS.host, ARGS.port]          # nodo in uso (puo' cambiare dal display)
+node_state = ["starting"]              # connecting / connected / errore
+node_change = threading.Event()        # chiede di ricollegarsi al nodo nuovo
+
+
+def node_load():
+    try:
+        h, p = open(NODE_FILE).read().split()[:2]
+        if h and 0 < int(p) < 65536:
+            node[0], node[1] = h, int(p)
+    except (OSError, ValueError):
+        pass
+
+
+def node_set(h, p):
+    h = h.strip().lower()
+    if not re.match(r"^[a-z0-9.\-]{1,80}$", h) or not 0 < p < 65536:
+        return "ERR|bad address or port"
+    node[0], node[1] = h, p
+    try:
+        os.makedirs(os.path.dirname(NODE_FILE), exist_ok=True)
+        with open(NODE_FILE, "w") as f:
+            f.write("%s %d\n" % (h, p))
+    except OSError as e:
+        return "ERR|not saved: %s" % e
+    node_state[0] = "connecting"
+    node_change.set()
+    print("Cluster: nuovo nodo %s:%d (dal display)" % (h, p), flush=True)
+    return "OK"
+
+
 SPOT_RE = re.compile(r"^DX de\s+([A-Z0-9/#\-]+):\s+(\d+(?:\.\d+)?)\s+(\S+)\s+(.*?)\s*(\d{4})Z", re.I)
 IAC = re.compile(rb"\xff[\xfb-\xfe].|\xff\xff|\xff[\xf0-\xfa]")
 
@@ -303,8 +341,11 @@ def cluster_loop():
     wait = 5
     while True:
         try:
-            print("Cluster: mi collego a %s:%d come %s ..." % (ARGS.host, ARGS.port, ARGS.login), flush=True)
-            s = socket.create_connection((ARGS.host, ARGS.port), timeout=20)
+            node_change.clear()
+            host, port = node[0], node[1]
+            node_state[0] = "connecting"
+            print("Cluster: mi collego a %s:%d come %s ..." % (host, port, ARGS.login), flush=True)
+            s = socket.create_connection((host, port), timeout=20)
             s.settimeout(1.0)
             t0 = last = time.time()
             logged = False
@@ -325,6 +366,7 @@ def cluster_loop():
                         logged = True
                         buf = ""  # scarta il benvenuto, altrimenti si attacca al primo spot
                         wait = 5
+                        node_state[0] = "connected"
                         print("Cluster: accesso inviato, aspetto gli spot", flush=True)
                 if "\n" in buf:
                     *lines, buf = buf.split("\n")
@@ -337,9 +379,17 @@ def cluster_loop():
                                 print("Spot ignorato:", e, flush=True)
                 if time.time() - last > 600:
                     raise TimeoutError("nessun dato da 10 minuti")
+                if node_change.is_set():
+                    s.close()
+                    wait = 0
+                    raise ConnectionError("cambio nodo")
         except Exception as e:
+            if node_change.is_set() or wait == 0:
+                wait = 5
+                continue
+            node_state[0] = str(e)[:60].replace("|", "/") or "error"
             print("Cluster: %s. Riprovo tra %d s" % (e, wait), flush=True)
-            time.sleep(wait)
+            node_change.wait(wait)          # un nodo nuovo dal display interrompe l'attesa
             wait = min(wait * 2, 120)
 
 
@@ -375,8 +425,17 @@ def serve_client(conn):
     try:
         f = conn.makefile("rwb", buffering=0)
         for raw in f:
-            cmd = raw.decode(errors="replace").strip().upper()
-            if cmd == "SPOTS":
+            line = raw.decode(errors="replace").strip()
+            cmd = line.upper()
+            if cmd == "NODE":
+                f.write(("NODE|%s|%d|%s\n" % (node[0], node[1], node_state[0])).encode())
+            elif cmd.startswith("NODE "):
+                p = line.split()
+                try:
+                    f.write((node_set(p[1], int(p[2])) + "\n").encode())
+                except (IndexError, ValueError):
+                    f.write(b"ERR|use: NODE host port\n")
+            elif cmd == "SPOTS":
                 f.write(("\n".join(spot_lines()) + "\nEND\n").encode())
             elif cmd == "PING":
                 f.write(b"PONG\n")
@@ -409,6 +468,7 @@ def main():
         print("Manca il file dei prefissi:", ARGS.cty)
         print("Scarica 'cty.csv' (Big CTY) da https://www.country-files.com/big-cty/ e mettilo in quella cartella.")
         raise SystemExit(1)
+    node_load()
     cty = Cty(ARGS.cty)
     logdata = load_log(ARGS.log)
     my_dxcc = cty.lookup(ARGS.call)
