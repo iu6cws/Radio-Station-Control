@@ -1,0 +1,51 @@
+RADIO STATION CONTROL - APP PER MAC (Mac mini M4)               IU6CWS
+=========================================================================
+
+Cos'e'
+------
+La stessa interfaccia del display 7" (MAP, CLOCK, DX, TAURUS, METER, ANT) in una
+finestra sul Mac, ridimensionabile anche a tutto schermo. Usa gli stessi programmi
+del display, quindi display e app si possono usare insieme:
+
+  rotore GS-232            gs232_bridge.py   porta 4533
+  DX cluster + MacLoggerDX dx_cluster.py     porta 4540
+  amplificatore SPE Expert spe_bridge.py     porta 4550
+  commutatore d'antenna    ESP32 in rete     (indirizzo IP in SETUP)
+
+I ponti devono essere gia' installati con  mac/Install.command  (come per il display).
+
+Installazione
+-------------
+1. Doppio clic su  "Installa App.command"  (in questa cartella).
+   Se macOS dice che il file non si puo' aprire: tasto destro > Apri > Apri.
+2. Lo script installa pywebview (la finestra) e crea
+   "Radio Station Control.app" in Applicazioni, poi la apre.
+3. Al primo avvio macOS puo' chiedere il permesso per la rete locale
+   (serve per il commutatore d'antenna): rispondi Consenti.
+
+Per aggiornare l'app basta ripetere "Installa App.command".
+
+Uso
+---
+- Tutto come sul display, con il mouse al posto del dito.
+  CCW / CW, HOME (3 s), OFF (1 s) e le antenne (1,5 s per rinominare) si tengono premuti.
+- La tastiera serve nelle finestre SETUP, DEGREES, BANDS e nomi antenne.
+- Scorciatoie: Cmd+1 ... Cmd+6 = pagine MAP ... ANT,   barra spaziatrice = STOP rotore.
+- SETUP (pagina MAP): nominativo, nome, locatore, indirizzo dei ponti
+  (127.0.0.1 = questo Mac), porta del rotore, IP del commutatore d'antenna,
+  notifica di macOS per ogni NEW DXCC.
+- MONITOR e TX LOCK sono nella pagina TAURUS > MORE, come sul display.
+  Con MONITOR spento la porta USB dell'amplificatore si libera fuori dalle pagine
+  TAURUS e METER (per usare SPE Expert Control).
+- Avviso NEW DXCC in basso: clic = l'antenna ruota verso lo spot, X = chiude.
+
+Le impostazioni sono in  ~/Library/Application Support/Radio Station Control/config.json
+I messaggi dell'app sono in  ~/Library/Logs/RadioStationControl.log
+
+File di questa cartella
+-----------------------
+  Installa App.command   installa / aggiorna l'app
+  app/rsc_app.py         programma (Python, solo libreria standard + pywebview)
+  app/ui/                interfaccia (pagina e disegno delle pagine)
+  app/data/              coste del mondo e paesi DXCC (gli stessi del display)
+  app/icon.png           icona

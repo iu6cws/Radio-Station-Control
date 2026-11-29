@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Radio Station Control</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0b0e14; overflow: hidden; user-select: none; -webkit-user-select: none; cursor: default; }
+  #wrap { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
+  canvas { display: block; border-radius: 6px; box-shadow: 0 0 0 1px #1c2433; }
+  #modal { position: absolute; inset: 0; background: rgba(5, 8, 12, .72); display: none; align-items: center; justify-content: center;
+           font-family: "Helvetica Neue", Helvetica, Arial, sans-serif; color: #ebeef5; }
+  #modal .box { background: #181e2a; border: 1px solid #30425c; border-radius: 14px; padding: 22px 26px; min-width: 420px; max-width: 760px;
+                box-shadow: 0 10px 40px rgba(0,0,0,.5); }
+  #modal h2 { margin: 0 0 16px; color: #ffb428; font-size: 20px; letter-spacing: .5px; }
+  #modal label { display: block; font-size: 13px; color: #8c96aa; margin: 10px 0 4px; }
+  #modal input[type=text], #modal input[type=number] { width: 100%; box-sizing: border-box; font-size: 17px; padding: 8px 10px; border-radius: 8px;
+                border: 1px solid #30425c; background: #0e121a; color: #ebeef5; outline: none; }
+  #modal input:focus { border-color: #ffb428; }
+  #modal .chk { display: flex; align-items: center; gap: 10px; margin: 12px 0 0; font-size: 15px; color: #ebeef5; }
+  #modal .chk input { width: 18px; height: 18px; accent-color: #289650; }
+  #modal .grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 8px; margin-top: 6px; }
+  #modal .band { padding: 10px 0; text-align: center; border-radius: 8px; background: #2c384e; border: 1px solid #30425c; font-weight: 700; cursor: pointer; }
+  #modal .band.on { background: #289650; border-color: #6fdc96; }
+  #modal .two { display: grid; grid-template-columns: 1fr 1fr; gap: 0 16px; }
+  #modal .row { display: flex; justify-content: flex-end; gap: 10px; margin-top: 22px; }
+  #modal button { font-size: 15px; font-weight: 700; padding: 10px 22px; border-radius: 9px; border: 1px solid #30425c; background: #2c384e; color: #ebeef5; cursor: pointer; }
+  #modal button.ok { background: #289650; border-color: #289650; }
+  #modal small { color: #8c96aa; display: block; margin-top: 12px; font-size: 12px; }
+</style>
+</head>
+<body>
+<div id="wrap"><canvas id="cv"></canvas></div>
+<div id="modal"><div class="box" id="mbox"></div></div>
+<script src="app.js"></script>
+</body>
+</html>
