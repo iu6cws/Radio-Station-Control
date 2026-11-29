@@ -17,9 +17,11 @@ QTH: Cupello, Italy – locator **JN72ib**.
 
 ## Screens
 
+*Screenshots of the current pages, rendered at 800×480 by the Mac app with test data (same layout as the display).*
+
 ### MAP – antenna rotator
 Azimuthal equidistant map centred on the locator entered in SETUP, with DXCC prefixes and the live antenna heading.
-Tap anywhere on the map (or a preset button) to choose a target, then **ROTATE**. Also: CW/CCW jog, STOP, short path / long path, direct entry in degrees, rotation speed, and a **HOME** position (short tap = go home, hold 3 s = store the current heading). The small corner badge shows the amplifier state (AMP READY / ON AIR) and rotation can be locked while transmitting.
+Tap anywhere on the map (a country, a cluster spot or any point) to choose a target, then **ROTATE**. Also: CW/CCW jog, STOP, short path / long path, direct entry in degrees, rotation speed, and a **HOME** position (short tap = go home, hold 3 s = store the current heading). The small corner badge shows the amplifier state (AMP READY / ON AIR) and rotation can be locked while transmitting.
 
 ### CLOCK
 Large UTC and local time with date, synced from the internet (NTP), plus the current antenna heading.
@@ -59,6 +61,8 @@ Orange backlit vintage-style dials with a red needle, SWR scale green 1–2 / ye
 Controls the 5-output antenna switch (separate project `Antenna_Switch_IU6CWS`) (LilyGO TTGO T-Display ESP32 + relays) over WiFi:
 tap an antenna to select it, hold it 1.5 s to rename it (YAGI, QUAD, VERTICAL…), AUTO / MANUAL, and a band → antenna table (160M–6M).
 In AUTO the switch follows the radio frequency broadcast by MacLoggerDX (N1MM UDP). While the amplifier is ON AIR the panel tells the switch, which holds any change until TX ends.
+
+![Antenna switch page](docs/images/ant.jpg)
 
 ---
 
@@ -114,7 +118,7 @@ platformio.ini        build settings (USB and WiFi/OTA upload)
 tools/gen_data.py     regenerates the two headers in include/
 mac/                  Mac bridges, installer, status and uninstall scripts
 mac_app/              Mac app (same pages as the display) and its installer
-docs/images/          photos of the panel
+docs/images/          screenshots of the pages and photo of the backlight mod
 LEGGIMI.txt           original setup notes (Italian)
 ```
 

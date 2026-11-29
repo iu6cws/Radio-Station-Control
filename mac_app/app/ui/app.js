@@ -433,11 +433,19 @@ const WARN = { M: 'ALARM AMPLIFIER', A: 'NO SELECTED ANTENNA', S: 'SWR ANTENNA',
 const ALARM = { S: 'SWR EXCEEDING LIMITS', A: 'AMPLIFIER PROTECTION', D: 'INPUT OVERDRIVING', H: 'EXCESS OVERHEATING', C: 'COMBINER FAULT' };
 const warnText = c => WARN[c] || 'WARNING', alarmText = c => ALARM[c] || 'ALARM';
 function ampFresh() { return S && S.amp.link === 2 && S.amp.st && S.now - S.amp.at < 5; }
+let pwS = [];   // letture di potenza dell'ultimo secondo e mezzo (PEP = massima, AVG = media)
+function pwrRead(avg, now) {
+  const v = pwS.filter(x => Date.now() - x[0] <= 1500).map(x => x[1]);
+  if (!v.length) return now;
+  return avg ? Math.round(v.reduce((a, b) => a + b, 0) / v.length) : Math.max(...v);
+}
 let tzPeak = 0, tzPeakT = 0, tzSet = 0, offT = 0, lastStAt = 0;
 function peakUpdate() {
   if (!ampFresh() || S.amp.at === lastStAt) return;
   lastStAt = S.amp.at;
   const p = S.amp.st.pout;
+  pwS.push([Date.now(), p]);
+  while (pwS.length && Date.now() - pwS[0][0] > 1500) pwS.shift();
   if (p >= tzPeak) { tzPeak = p; tzPeakT = Date.now(); } else if (Date.now() - tzPeakT > 1500) { tzPeak = p; tzPeakT = Date.now(); }
 }
 const tzNum = v => v === Math.floor(v) ? String(v) : v.toFixed(1);
@@ -588,15 +596,20 @@ function wedge(x0, y0, x1, y1, w0, w1, col) {
 }
 function drawMeters() {
   ctx.fillStyle = C.bg; ctx.fillRect(0, 0, W, H);
-  title('METER'); drawNav();
+  title('METER');
+  ctx.font = F(28, true);
+  text('TAURUS', 24 + ctx.measureText('METER').width + 14, 27, F(20, true), C.dim);
+  button(292, 4, 66, 40, cfg.pwravg ? 'AVG' : 'PEP', { id: 'pep', color: '#143c8c', onClick: () => setCfg({ pwravg: !cfg.pwravg }) });
+  drawNav();
   peakUpdate();
   const ok = ampFresh(), st = ok ? S.amp.st : null, tx = ok && st.tx;
   const pm = ok && st.level === 'H' ? 2000 : ok && st.level === 'M' ? 1000 : 500;
   if (!mtFace[0]) mtFace[0] = mtFaceDraw(0, 0);
   if (!mtFace[1] || pm !== mtPm) { mtFace[1] = mtFaceDraw(1, pm); mtPm = pm; }
-  const tg = [tx && st.swrAnt >= 1 ? mtSwrPos(st.swrAnt) : 0, ok ? st.pout / pm : 0];
-  const big = [tx && st.swrAnt > 0 ? st.swrAnt.toFixed(2) : '-.--', ok ? st.pout + ' W' : '--- W'];
-  const sm = [tx && st.swrAtu > 0 ? 'ATU  ' + st.swrAtu.toFixed(2) : (ok ? 'transmit to measure' : 'no data'), ok ? 'PEAK ' + tzPeak + ' W' : 'no data'];
+  const pw = ok ? pwrRead(cfg.pwravg, st.pout) : 0;   // PEP o AVG, come scelto con il pulsante in alto
+  const tg = [tx && st.swrAnt >= 1 ? mtSwrPos(st.swrAnt) : 0, ok ? pw / pm : 0];
+  const big = [tx && st.swrAnt > 0 ? st.swrAnt.toFixed(2) : '-.--', ok ? pw + ' W' : '--- W'];
+  const sm = [tx && st.swrAtu > 0 ? 'ATU  ' + st.swrAtu.toFixed(2) : (ok ? 'transmit to measure' : 'no data'), ok ? (cfg.pwravg ? 'AVG' : 'PEP') + '   peak ' + tzPeak + ' W' : 'no data'];
   for (let m = 0; m < 2; m++) {
     const t = Math.max(0, Math.min(1.04, tg[m]));
     mtVal[m] += (t - mtVal[m]) * 0.3;          // inerzia della lancetta

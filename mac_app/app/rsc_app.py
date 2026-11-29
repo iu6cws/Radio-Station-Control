@@ -69,6 +69,7 @@ DEFAULTS = {
     "txlock": True,               # niente rotazione mentre l'amplificatore trasmette
     "ampmon": True,               # amplificatore sorvegliato da tutte le pagine
     "notify": True,               # notifica di macOS per un nuovo DXCC
+    "pwravg": False,              # strumento WATTS: False = PEP, True = AVG
 }
 cfg_lock = threading.Lock()
 cfg = dict(DEFAULTS)
