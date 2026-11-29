@@ -97,6 +97,27 @@ static void lcdClip(int x, int y, int w, int h) {
   else lcd.setClipRect(x0, y0, x1 - x0, y1 - y0);
 }
 
+// Luminosita': la scheda accende la retroilluminazione solo ON/OFF (EXIO2 del CH422G).
+// Per regolarla serve la modifica indicata da Waveshare: il segnale della retroilluminazione collegato a GPIO6.
+// Qui GPIO6 da' un PWM a 20 kHz; senza la modifica il pin non e' collegato e non succede nulla.
+static const int BL_PIN = 6, BL_FREQ = 20000, BL_BITS = 8;
+static void blInit() {
+#if defined(ESP_ARDUINO_VERSION_MAJOR) && ESP_ARDUINO_VERSION_MAJOR >= 3
+  ledcAttach(BL_PIN, BL_FREQ, BL_BITS);
+#else
+  ledcSetup(0, BL_FREQ, BL_BITS);
+  ledcAttachPin(BL_PIN, 0);
+#endif
+}
+static void blSet(int pct) {
+  int v = pct >= 100 ? 255 : pct * 255 / 100;
+#if defined(ESP_ARDUINO_VERSION_MAJOR) && ESP_ARDUINO_VERSION_MAJOR >= 3
+  ledcWrite(BL_PIN, v);
+#else
+  ledcWrite(0, v);
+#endif
+}
+
 // Espansore CH422G della scheda: EXIO1 = reset touch, EXIO2 = retroilluminazione, EXIO3 = reset LCD, EXIO4 = SD CS
 static void ch422(uint8_t v) {
   Wire.beginTransmission(0x24); Wire.write(0x01); Wire.endTransmission();
@@ -186,6 +207,8 @@ static bool cfgAmpMon = true;       // amplificatore sorvegliato da tutte le pag
 static bool cfgTxLock = true;       // niente rotazione dal display mentre l'amplificatore trasmette
 static float cfgHome = -1;          // posizione HOME memorizzata (fisica 0..450); -1 = non ancora impostata
 static String cfgAntIp = "192.168.1.40";   // indirizzo del commutatore d'antenna (si cambia nella pagina ANT > SETUP)
+static int cfgBright = 100;         // luminosita' del display in % (pagina METER > SETUP), vale per tutte le pagine
+static bool cfgPwrAvg = false;      // strumento WATTS: false = PEP (picco), true = AVG (media)
 
 static void loadCfg() {
   prefs.begin("rotor", true);
@@ -200,6 +223,8 @@ static void loadCfg() {
   cfgTxLock = prefs.getBool("txlock", cfgTxLock);
   cfgHome = prefs.getFloat("home", cfgHome);
   cfgAntIp = prefs.getString("antip", cfgAntIp);
+  cfgBright = constrain(prefs.getInt("bright", cfgBright), 5, 100);
+  cfgPwrAvg = prefs.getBool("pwravg", cfgPwrAvg);
   prefs.end();
 }
 static void saveCfg() {
@@ -215,6 +240,8 @@ static void saveCfg() {
   prefs.putBool("txlock", cfgTxLock);
   prefs.putFloat("home", cfgHome);
   prefs.putString("antip", cfgAntIp);
+  prefs.putInt("bright", cfgBright);
+  prefs.putBool("pwravg", cfgPwrAvg);
   prefs.end();
 }
 
@@ -1107,6 +1134,22 @@ static bool tzConnect() {
   return true;
 }
 
+// ultime letture di potenza (1,5 s): PEP = la piu' alta, AVG = la media
+static const int PW_N = 12, PW_MS = 1500;
+static int pwVal[PW_N];
+static uint32_t pwT[PW_N];
+static int pwI = 0;
+static void pwrAdd(int w) { pwVal[pwI] = w; pwT[pwI] = millis() ? millis() : 1; pwI = (pwI + 1) % PW_N; }
+static int pwrRead(bool avg, int now) {
+  long sum = 0; int n = 0, mx = 0;
+  for (int i = 0; i < PW_N; i++) {
+    if (!pwT[i] || millis() - pwT[i] > PW_MS) continue;
+    sum += pwVal[i]; n++; if (pwVal[i] > mx) mx = pwVal[i];
+  }
+  if (!n) return now;
+  return avg ? (int)((sum + n / 2) / n) : mx;
+}
+
 // interpreta la risposta a STATUS
 static void tzApply(const String &r) {
   if (r.startsWith("ST|")) {
@@ -1122,6 +1165,7 @@ static void tzApply(const String &r) {
     tz.warn = c0(p[16]); tz.alarm = c0(p[17]);
     tzLink = 2;
     tzOkAt = millis();
+    pwrAdd(tz.pout);
     if (tz.pout >= tzPeak) { tzPeak = tz.pout; tzPeakT = millis(); }   // picco: sale subito, scende dopo 1,5 s
     else if (millis() - tzPeakT > 1500) { tzPeak = tz.pout; tzPeakT = millis(); }
   } else if (r == "NOLINK") tzLink = 1;
@@ -1645,6 +1689,28 @@ static const int MS_X = 300, MS_W = 200;          // riga di stato tra ANT e POW
 static String mbSig[MB_N];
 static int mbDown = -1;                   // pulsante premuto (-1 nessuno)
 
+// pulsanti in alto, tra il titolo e la barra delle pagine: PEP/AVG e SETUP (luminosita')
+static const int MH_Y = 4, MH_H = 40, MH_W = 66, MH_X[2] = {292, 364};
+static String mhSig;
+static int mhDown = -1;
+static void mtHeadButtons(bool force) {
+  String sig = String(cfgPwrAvg) + mhDown;
+  if (!force && sig == mhSig) return;
+  mhSig = sig;
+  const char *lab[2] = {cfgPwrAvg ? "AVG" : "PEP", "SETUP"};
+  for (int i = 0; i < 2; i++) {
+    bool pr = mhDown == i;
+    uint16_t bg = pr ? C_AMBER : i == 0 ? lcd.color565(20, 60, 140) : C_BTNB;
+    lcd.fillRoundRect(MH_X[i], MH_Y, MH_W, MH_H, 8, bg);
+    lcd.drawRoundRect(MH_X[i], MH_Y, MH_W, MH_H, 8, C_GRID);
+    lcd.setFont(&fonts::FreeSansBold9pt7b);
+    lcd.setTextDatum(textdatum_t::middle_center);
+    lcd.setTextColor(pr ? C_BG : C_TXT);
+    lcd.drawString(lab[i], MH_X[i] + MH_W / 2, MH_Y + MH_H / 2);
+  }
+}
+static void brightnessScreen();
+
 static void mtButton(int i, bool force) {
   bool ok = tzLink == 2, pr = mbDown == i;
   String l; uint16_t bg = C_BTN, tc = C_TXT;
@@ -1667,6 +1733,10 @@ static void mtButton(int i, bool force) {
 }
 
 static void mtPress(int x, int y) {
+  if (y >= MH_Y && y < MH_Y + MH_H) {
+    for (int k = 0; k < 2; k++) if (x >= MH_X[k] && x < MH_X[k] + MH_W) { mhDown = k; mtHeadButtons(false); }
+    return;
+  }
   if (y < MB_Y || y >= MB_Y + MB_H) return;
   int i = -1;
   for (int k = 0; k < MB_N; k++) if (x >= MB_X[k] && x < MB_X[k] + MB_W) i = k;
@@ -1679,6 +1749,14 @@ static void mtPress(int x, int y) {
 }
 
 static void mtRelease() {
+  if (mhDown >= 0) {
+    int k = mhDown;
+    mhDown = -1;
+    if (k == 0) { cfgPwrAvg = !cfgPwrAvg; saveCfg(); mtHeadButtons(false); return; }
+    brightnessScreen();
+    redrawAll();
+    return;
+  }
   if (mbDown < 0) return;
   int i = mbDown;
   mbDown = -1;
@@ -1704,6 +1782,10 @@ static void drawMeters(bool force) {
     lcd.setTextDatum(textdatum_t::middle_left);
     lcd.setTextColor(C_AMBER);
     lcd.drawString("METER", 24, 26);
+    int tx0 = 24 + lcd.textWidth("METER") + 14;
+    lcd.setFont(&fonts::FreeSansBold12pt7b);
+    lcd.setTextColor(C_DIM);
+    lcd.drawString("TAURUS", tx0, 27);
     drawNav();
     lcd.drawFastHLine(24, 52, 752, C_GRID);
     if (mtOk < 0) {
@@ -1722,12 +1804,13 @@ static void drawMeters(bool force) {
     // valori di arrivo delle lancette (oltre il fondo scala la lancetta va un po' oltre, come uno strumento vero)
     float tgt[2];
     tgt[0] = tx && tz.swrAnt >= 1 ? mtSwrPos(tz.swrAnt) : 0;
-    tgt[1] = ok ? (float)tz.pout / pm : 0;
+    int pw = ok ? pwrRead(cfgPwrAvg, tz.pout) : 0;   // PEP o AVG, come scelto con il pulsante in alto
+    tgt[1] = ok ? (float)pw / pm : 0;
     String big[2], sm[2];
     big[0] = tx && tz.swrAnt > 0 ? String(tz.swrAnt, 2) : String("-.--");
     sm[0] = tx && tz.swrAtu > 0 ? "ATU  " + String(tz.swrAtu, 2) : String(ok ? "transmit to measure" : "no data");
-    big[1] = ok ? String(tz.pout) + " W" : String("--- W");
-    sm[1] = ok ? "PEAK " + String(tzPeak) + " W" : String("no data");
+    big[1] = ok ? String(pw) + " W" : String("--- W");
+    sm[1] = ok ? String(cfgPwrAvg ? "AVG" : "PEP") + "   peak " + String(tzPeak) + " W" : String("no data");
     float peak = ok ? (float)tzPeak / pm : 0;
     for (int m = 0; m < 2; m++) {
       float t = tgt[m] < 0 ? 0 : tgt[m] > 1.04f ? 1.04f : tgt[m];
@@ -1786,6 +1869,7 @@ static void drawMeters(bool force) {
   const lgfx::IFont *sf = st.length() > 14 ? (const lgfx::IFont *)&fonts::FreeSansBold9pt7b : (const lgfx::IFont *)&fonts::FreeSansBold12pt7b;
   clkBox(mtStSig, st, MS_X, 426, MS_W, 40, sf, 1.0f, sc, textdatum_t::middle_center, force);
   for (int i = 0; i < MB_N; i++) mtButton(i, force);
+  mtHeadButtons(force);
 }
 
 // ------------------------------------------------------------------ tocco
@@ -2312,6 +2396,71 @@ static void drawAnt(bool force) {
 }
 
 // SETUP della pagina ANT: indirizzo del commutatore e nomi delle 5 antenne
+// SETUP della pagina METER: luminosita' del display (vale per tutte le pagine)
+static void brightnessScreen() {
+  FullScreen fs;
+  int old = cfgBright, v = cfgBright;
+  static const int PR[5] = {10, 25, 50, 75, 100};
+  bool full = true;
+  while (true) {
+    if (full) {
+      full = false;
+      lcd.fillScreen(C_BG);
+      lcd.setFont(&fonts::FreeSansBold18pt7b);
+      lcd.setTextDatum(textdatum_t::middle_left);
+      lcd.setTextColor(C_AMBER);
+      lcd.drawString("SETUP", 24, 30);
+      lcd.setFont(&fonts::FreeSans12pt7b);
+      lcd.setTextColor(C_DIM);
+      lcd.drawString("Display brightness - all pages", 150, 32);
+      lcd.drawFastHLine(24, 60, 752, C_GRID);
+      lcd.setFont(&fonts::FreeSansBold24pt7b);
+      lcd.setTextDatum(textdatum_t::middle_center);
+      for (int k = 0; k < 2; k++) {
+        int x = k ? 660 : 24;
+        lcd.fillRoundRect(x, 90, 116, 100, 12, C_BTN);
+        lcd.drawRoundRect(x, 90, 116, 100, 12, C_GRID);
+        lcd.setTextColor(C_TXT);
+        lcd.drawString(k ? "+" : "-", x + 58, 138);
+      }
+      lcd.setFont(&fonts::FreeSansBold12pt7b);
+      for (int i = 0; i < 5; i++) {
+        int x = 24 + i * 152;
+        lcd.fillRoundRect(x, 250, 144, 64, 10, C_BTN);
+        lcd.drawRoundRect(x, 250, 144, 64, 10, C_GRID);
+        lcd.setTextColor(C_TXT);
+        lcd.drawString(String(PR[i]) + " %", x + 72, 282);
+      }
+      lcd.fillRoundRect(440, 404, 160, 60, 8, C_GREEN);
+      lcd.fillRoundRect(616, 404, 160, 60, 8, C_RED);
+      lcd.drawString("SAVE", 520, 434);
+      lcd.drawString("CANCEL", 696, 434);
+      lcd.setFont(&fonts::Font2);
+      lcd.setTextDatum(textdatum_t::top_left);
+      lcd.setTextColor(C_DIM);
+      lcd.drawString("Needs the board change suggested by Waveshare:", 24, 404);
+      lcd.drawString("backlight signal wired to GPIO6 (see LEGGIMI).", 24, 424);
+      lcd.drawString("Without it the backlight stays at 100 %.", 24, 444);
+    }
+    // valore e barra
+    lcd.fillRect(150, 90, 500, 140, C_BG);
+    lcd.setFont(&fonts::FreeSansBold24pt7b);
+    lcd.setTextDatum(textdatum_t::middle_center);
+    lcd.setTextColor(C_BEAM);
+    lcd.drawString(String(v) + " %", 400, 126);
+    lcd.drawRoundRect(160, 190, 480, 26, 6, C_GRID);
+    lcd.fillRoundRect(162, 192, 476 * v / 100, 22, 5, C_AMBER);
+    blSet(v);   // si vede subito
+    int tx, ty; waitTap(tx, ty);
+    if (ty >= 404 && ty < 464 && tx >= 616) { cfgBright = old; blSet(old); return; }
+    if (ty >= 404 && ty < 464 && tx >= 440 && tx < 600) { cfgBright = v; saveCfg(); say("Brightness " + String(v) + " %"); return; }
+    if (ty >= 90 && ty < 190 && tx < 140) v = max(5, v - 5);
+    if (ty >= 90 && ty < 190 && tx >= 660) v = min(100, v + 5);
+    if (ty >= 180 && ty < 226 && tx >= 160 && tx < 640) v = constrain((tx - 160) * 100 / 480, 5, 100);
+    if (ty >= 250 && ty < 314) for (int i = 0; i < 5; i++) if (tx >= 24 + i * 152 && tx < 168 + i * 152) v = PR[i];
+  }
+}
+
 static void antSetupScreen() {
   FullScreen fs;
   String ip = cfgAntIp, nm[ANT_N];
@@ -2702,6 +2851,8 @@ void setup() {
   clk.createSprite(760, 100);
 
   loadCfg();
+  blInit();
+  blSet(cfgBright);
   double la, lo;
   if (!locToLL(cfgLoc, la, lo)) { cfgLoc = "JN72IB"; locToLL(cfgLoc, la, lo); }
   setCenter(la, lo);

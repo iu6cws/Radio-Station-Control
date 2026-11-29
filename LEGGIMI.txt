@@ -85,3 +85,18 @@ DISPLAY
 NOTE
   - Il Mac deve essere acceso e con il login fatto: gli avvii automatici partono dopo il login.
   - Usare un solo programma alla volta su ogni porta seriale.
+
+LUMINOSITA' DEL DISPLAY (pagina METER > SETUP)
+----------------------------------------------
+La scheda Waveshare ESP32-S3-Touch-LCD-7 di serie accende la retroilluminazione
+solo ON/OFF (uscita EXIO2 del CH422G): la luminosita' non si puo' regolare.
+Per regolarla serve una piccola modifica indicata da Waveshare: portare il segnale
+di comando della retroilluminazione (vedi schema della scheda, zona della resistenza
+R45) su GPIO6. Il firmware manda gia' su GPIO6 un PWM a 20 kHz con il valore scelto
+in SETUP (5-100 %, salvato e valido per tutte le pagine).
+Senza la modifica il controllo non ha effetto e lo schermo resta al 100 %.
+Prima di saldare controlla lo schema Waveshare della tua versione della scheda.
+
+Pagina METER: il pulsante PEP / AVG cambia la lettura dello strumento WATTS
+(PEP = valore piu' alto dell'ultimo secondo e mezzo, AVG = media dello stesso tempo).
+Il segno blu resta il picco.

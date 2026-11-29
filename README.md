@@ -47,6 +47,7 @@ Bar-graph meters for output power, PA current and SWR, plus input, antenna, band
 
 ### METER
 Classic analog-style SWR and wattmeter needles driven by the amplifier data, with peak hold and quick STANDBY/OPERATE, ANT, power level and input buttons.
+Orange backlit vintage-style dials with a red needle, SWR scale green 1–2 / yellow 2–3 / red above 3, and a blue peak mark. The **PEP / AVG** button switches the wattmeter between peak and average power (last 1.5 s). **SETUP** sets the display brightness for all pages (needs the backlight signal wired to GPIO6, a small board change suggested by Waveshare; the stock board only switches the backlight on/off).
 
 ![Meter page](docs/images/meter.jpg)
 
