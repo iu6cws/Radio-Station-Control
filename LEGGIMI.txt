@@ -66,6 +66,16 @@ AMPLIFICATORE (pagina TAURUS del display)
   pagina TAURUS (la porta si libera dopo circa 8 secondi).
   TX LOCK: blocca la rotazione dal display mentre l'amplificatore trasmette.
 
+COMMUTATORE D'ANTENNA (pagina ANT del display)
+  Il commutatore e' un progetto a parte (cartella Antenna_Switch_IU6CWS, TTGO T-Display + 5 relè):
+  istruzioni complete nel suo LEGGIMI.txt.
+  Sul display: pulsante ANT > SETUP > "Switch IP" = indirizzo del commutatore > SAVE.
+  Tocco su un'antenna = la sceglie (MANUAL); tenuta 1,5 s = cambia nome.
+  AUTO / MANUAL; tabella bande: tocco su una banda = - -> 1 -> 2 -> 3 -> 4 -> 5.
+  In AUTO il commutatore segue la frequenza di MacLoggerDX (Preferences > Station > N1MM UDP).
+  Con MONITOR ON il display avvisa il commutatore quando l'amplificatore e' in ON AIR:
+  in trasmissione il commutatore non cambia antenna (lo fa a fine TX).
+
 DISPLAY
   Apri questa cartella in VS Code (PlatformIO) e premi Upload (cavo USB).
   Via WiFi, dal terminale di VS Code:

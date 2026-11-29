@@ -6,6 +6,7 @@
 //   gs232_bridge.py  porta 4533  rotore (protocollo rotctld di Hamlib)
 //   dx_cluster.py    porta 4540  spot del DX cluster confrontati con il log
 //   spe_bridge.py    porta 4550  amplificatore SPE Expert via USB
+// e direttamente con il commutatore d'antenna (TTGO T-Display, porta 80, progetto Antenna_Switch_IU6CWS)
 // Mappa: proiezione azimutale equidistante centrata sul locatore inserito nel SETUP.
 
 #include <Arduino.h>
@@ -85,6 +86,17 @@ static LGFX_Sprite frame(&lcd);    // mappa + antenna + bersaglio, inviata allo 
 static LGFX_Sprite clk(&lcd);      // pagina orologio: casella di testo che si ridisegna senza sfarfallio
 static LGFX_Sprite info(&lcd);     // zona in alto a destra
 
+// Zona dello schermo in cui le pagine possono disegnare. Quando c'e' un avviso (NEW DXCC in basso,
+// amplificatore in alto) la sua fascia resta esclusa: la pagina non lo cancella piu' e l'avviso
+// non deve essere ridisegnato di continuo (era questo l'alternarsi che faceva sfarfallare lo schermo).
+static int clipY0 = 0, clipY1 = 480;
+static void lcdUnclip() { lcd.setClipRect(0, clipY0, 800, clipY1 - clipY0); }
+static void lcdClip(int x, int y, int w, int h) {
+  int x0 = max(x, 0), y0 = max(y, clipY0), x1 = min(x + w, 800), y1 = min(y + h, clipY1);
+  if (x1 <= x0 || y1 <= y0) lcd.setClipRect(0, 0, 0, 0);   // tutto sotto un avviso: non si disegna nulla
+  else lcd.setClipRect(x0, y0, x1 - x0, y1 - y0);
+}
+
 // Espansore CH422G della scheda: EXIO1 = reset touch, EXIO2 = retroilluminazione, EXIO3 = reset LCD, EXIO4 = SD CS
 static void ch422(uint8_t v) {
   Wire.beginTransmission(0x24); Wire.write(0x01); Wire.endTransmission();
@@ -97,12 +109,13 @@ static uint16_t C_BG, C_PANEL, C_OCEAN, C_LAND, C_GRID, C_TXT, C_DIM, C_AMBER, C
 static const int MAP_CX = 240, MAP_CY = 240, MAP_R = 232;  // cerchio della mappa
 static const int PX = 480;                        // inizio del pannello di destra
 static const int CS_X = 6, CS_Y = 434, CS_W = 100, CS_H = 40;   // pulsante "SPEED" (angolo mappa)
-static const int INFO_Y = 48, INFO_H = 174;                     // zona informazioni a destra (sotto la barra di navigazione)
+static const int INFO_Y = 112, INFO_H = 174;                    // zona informazioni a destra (sotto i pulsanti di navigazione)
 static const int OA_X = 388, OA_Y = 436, OA_W = 88, OA_H = 40;  // indicatore ON AIR dell'amplificatore (angolo mappa)
 // barra di navigazione: stessi pulsanti nella stessa posizione su tutte le pagine (in alto a destra)
-static const int NAV_N = 5, NAV_Y = 4, NAV_H = 40;
-static const int NAV_X[NAV_N] = {486, 540, 608, 650, 730}, NAV_W[NAV_N] = {50, 64, 38, 76, 64};
-static const char *NAV_L[NAV_N] = {"MAP", "CLOCK", "DX", "TAURUS", "METER"};
+// Con il sesto pulsante (ANT) la barra parte da x = 438: sulla pagina mappa quell'angolo e' fuori dal cerchio.
+static const int NAV_N = 6, NAV_Y = 4, NAV_H = 40;
+static const int NAV_X[NAV_N] = {438, 492, 560, 602, 682, 750}, NAV_W[NAV_N] = {50, 64, 38, 76, 64, 44};
+static const char *NAV_L[NAV_N] = {"MAP", "CLOCK", "DX", "TAURUS", "METER", "ANT"};
 static const double EARTH_KM = 6371.0;
 
 static double myLat = 45.35, myLon = 23.2;
@@ -172,6 +185,7 @@ static int cfgSpeed = 0;            // velocita' rotore: 0 = non toccare, 1..4 =
 static bool cfgAmpMon = true;       // amplificatore sorvegliato da tutte le pagine (allarmi, ON AIR, blocco rotazione)
 static bool cfgTxLock = true;       // niente rotazione dal display mentre l'amplificatore trasmette
 static float cfgHome = -1;          // posizione HOME memorizzata (fisica 0..450); -1 = non ancora impostata
+static String cfgAntIp = "192.168.1.40";   // indirizzo del commutatore d'antenna (si cambia nella pagina ANT > SETUP)
 
 static void loadCfg() {
   prefs.begin("rotor", true);
@@ -185,6 +199,7 @@ static void loadCfg() {
   cfgAmpMon = prefs.getBool("ampmon", cfgAmpMon);
   cfgTxLock = prefs.getBool("txlock", cfgTxLock);
   cfgHome = prefs.getFloat("home", cfgHome);
+  cfgAntIp = prefs.getString("antip", cfgAntIp);
   prefs.end();
 }
 static void saveCfg() {
@@ -199,6 +214,7 @@ static void saveCfg() {
   prefs.putBool("ampmon", cfgAmpMon);
   prefs.putBool("txlock", cfgTxLock);
   prefs.putFloat("home", cfgHome);
+  prefs.putString("antip", cfgAntIp);
   prefs.end();
 }
 
@@ -213,7 +229,7 @@ static bool tgtLP = false;
 static int tgtX = -1, tgtY = -1;
 static String toast; static uint32_t toastT = 0;
 static int16_t dxX[DXCC_N], dxY[DXCC_N];
-static uint8_t page = 0;       // 0 = rotore/mappa, 1 = orologio, 2 = DX cluster, 3 = amplificatore TAURUS
+static uint8_t page = 0;       // 0 = rotore/mappa, 1 = orologio, 2 = DX cluster, 3 = amplificatore TAURUS, 4 = METER, 5 = commutatore ANT
 
 static void say(const String &s) { toast = s; toastT = millis(); Serial.println(s); }
 
@@ -314,20 +330,31 @@ static void goAz(float phys) {
 }
 
 // ------------------------------------------------------------------ disegno
+// posizione del pulsante di navigazione i: sulla pagina MAP sono piu' grandi, su 2 file di 3 nel pannello di destra;
+// sulle altre pagine restano nella barra piccola in alto a destra
+static void navBox(int i, int &x, int &y, int &w, int &h) {
+  if (page == 0) {
+    const int bw = 100, bh = 46, gx = 6, gy = 6;
+    x = PX + 7 + (i % 3) * (bw + gx); y = 6 + (i / 3) * (bh + gy); w = bw; h = bh;
+  } else { x = NAV_X[i]; y = NAV_Y; w = NAV_W[i]; h = NAV_H; }
+}
 static void drawNav() {
   for (int i = 0; i < NAV_N; i++) {
     bool cur = page == i;
-    lcd.fillRoundRect(NAV_X[i], NAV_Y, NAV_W[i], NAV_H, 8, cur ? C_AMBER : C_BTN);
-    lcd.drawRoundRect(NAV_X[i], NAV_Y, NAV_W[i], NAV_H, 8, C_GRID);
-    lcd.setFont(&fonts::FreeSansBold9pt7b);
+    int x, y, w, h; navBox(i, x, y, w, h);
+    lcd.fillRoundRect(x, y, w, h, 8, cur ? C_AMBER : C_BTN);
+    lcd.drawRoundRect(x, y, w, h, 8, C_GRID);
+    lcd.setFont(page == 0 ? &fonts::FreeSansBold12pt7b : &fonts::FreeSansBold9pt7b);
     lcd.setTextDatum(textdatum_t::middle_center);
     lcd.setTextColor(cur ? C_BG : C_TXT);
-    lcd.drawString(NAV_L[i], NAV_X[i] + NAV_W[i] / 2, NAV_Y + NAV_H / 2);
+    lcd.drawString(NAV_L[i], x + w / 2, y + h / 2);
   }
 }
-static int navHit(int x, int y) {
-  if (y < NAV_Y || y >= NAV_Y + NAV_H) return -1;
-  for (int i = 0; i < NAV_N; i++) if (x >= NAV_X[i] && x < NAV_X[i] + NAV_W[i]) return i;
+static int navHit(int px, int py) {
+  for (int i = 0; i < NAV_N; i++) {
+    int x, y, w, h; navBox(i, x, y, w, h);
+    if (px >= x && px < x + w && py >= y && py < y + h) return i;
+  }
   return -1;
 }
 
@@ -520,9 +547,9 @@ static void mapCompose(Box r) {
     frame.fillTriangle(x, y, xl, yl, xr, yr, C_BEAM);
   }
   frame.clearClipRect();
-  lcd.setClipRect(r.x0, r.y0, w, h);
+  lcdClip(r.x0, r.y0, w, h);
   frame.pushSprite(&lcd, 0, 0);
-  lcd.clearClipRect();
+  lcdUnclip();
 }
 
 static void drawMapArea() {
@@ -545,7 +572,7 @@ static void drawOnAir() {
   else if (fresh && tz.op) sig = "O";
   if (sig == onAirSig) return;
   onAirSig = sig;
-  lcd.setClipRect(OA_X, OA_Y, OA_W, OA_H);
+  lcdClip(OA_X, OA_Y, OA_W, OA_H);
   if (sig == "-") mapSpr.pushSprite(&lcd, 0, 0);  // niente da mostrare: torna la mappa
   else {
     bool t = sig[0] == 'T';
@@ -558,7 +585,7 @@ static void drawOnAir() {
     clk.drawString(t ? String(tz.pout) + " W" : String("READY"), OA_W / 2, 29);
     clk.pushSprite(&lcd, OA_X, OA_Y);
   }
-  lcd.clearClipRect();
+  lcdUnclip();
 }
 
 // la zona di destra si ridisegna solo quando cambia qualcosa di cio' che mostra
@@ -609,18 +636,18 @@ static void drawInfo(bool force = false) {
   info.setTextDatum(textdatum_t::top_right);
   info.setTextColor(isnan(curAz) ? C_DIM : C_BEAM);
   String v = isnan(curAz) ? String("---") : String((int)lround(fmodf(curAz, 360)) % 360);
-  info.drawString(v, 200, 36);
-  info.drawCircle(212, 42, 6, isnan(curAz) ? C_DIM : C_BEAM);
-  info.drawCircle(212, 42, 5, isnan(curAz) ? C_DIM : C_BEAM);
+  info.drawString(v, 150, 36);
+  info.drawCircle(162, 42, 6, isnan(curAz) ? C_DIM : C_BEAM);
+  info.drawCircle(162, 42, 5, isnan(curAz) ? C_DIM : C_BEAM);
   info.setTextDatum(textdatum_t::top_left);
   info.setFont(&fonts::FreeSans9pt7b);
   if (!isnan(curAz) && curAz > 360) {
     info.setTextColor(C_AMBER);
-    info.drawString("OVERLAP " + String((int)lround(curAz)), 226, 40);
+    info.drawString("OVERLAP " + String((int)lround(curAz)), 178, 40);
   }
   if (!isnan(cmdAz) && !isnan(curAz) && fabsf(cmdAz - curAz) > 3) {
     info.setTextColor(C_AMBER);
-    info.drawString("to " + String((int)lround(fmodf(cmdAz, 360))), 226, 64);
+    info.drawString("to " + String((int)lround(fmodf(cmdAz, 360))), 178, 64);
   }
   // bersaglio
   info.drawFastHLine(8, 90, 304, C_GRID);
@@ -628,7 +655,7 @@ static void drawInfo(bool force = false) {
   info.drawString("TARGET", 8, 94);
   if (isnan(tgtBear)) {
     info.setTextColor(C_DIM);
-    info.drawString("tap the map or a button", 8, 114);
+    info.drawString("tap the map", 8, 114);
   } else {
     info.setFont(&fonts::FreeSansBold9pt7b);
     info.setTextColor(C_AMBER);
@@ -649,41 +676,26 @@ static void drawInfo(bool force = false) {
 }
 
 // ------------------------------------------------------------------ pulsanti
-enum { B_CCW, B_STOP, B_CW, B_GO, B_LP, B_DEG, B_P1, B_P2, B_P3, B_P4, B_P5, B_SET, B_HOME, B_N };
+enum { B_CCW, B_STOP, B_CW, B_GO, B_LP, B_DEG, B_HOME, B_SET, B_N };
 struct Btn { int x, y, w, h; const char *lbl; uint16_t *col; };
 static Btn btn[B_N];
-static const char *presetPfx[5] = {"K", "JA", "VK", "ZS", "PY"};
-static String presetLbl[5];
 
-// 5 file di pulsanti: l'ultima e' il tasto HOME largo quanto tutto il pannello
+// 3 file di pulsanti in basso: movimento, comandi, HOME (largo 2 colonne) + SETUP
 static void layoutButtons() {
-  const int bw = 100, bh = 46, gx = 6, gy = 5, x0 = PX + 6, y0 = 226;
-  const char *lbl[B_N] = {"<< CCW", "STOP", "CW >>", "ROTATE", "SP / LP", "DEGREES", "", "", "", "", "", "SETUP", "HOME"};
-  uint16_t *col[B_N] = {&C_BTN, &C_RED, &C_BTN, &C_GREEN, &C_BTN, &C_BTN, &C_BTN, &C_BTN, &C_BTN, &C_BTN, &C_BTN, &C_BTNB, &C_BTNB};
+  const int bw = 100, bh = 52, gx = 6, gy = 7, x0 = PX + 7, y0 = 304;
+  const char *lbl[B_N] = {"<< CCW", "STOP", "CW >>", "ROTATE", "SP / LP", "DEGREES", "HOME", "SETUP"};
+  uint16_t *col[B_N] = {&C_BTN, &C_RED, &C_BTN, &C_GREEN, &C_BTN, &C_BTN, &C_BTNB, &C_BTNB};
   for (int i = 0; i < B_N; i++) {
     btn[i] = {x0 + (i % 3) * (bw + gx), y0 + (i / 3) * (bh + gy), bw, bh, lbl[i], col[i]};
   }
-  btn[B_HOME].w = 3 * bw + 2 * gx;
+  btn[B_HOME].w = 2 * bw + gx;
+  btn[B_SET].x = x0 + 2 * (bw + gx);
 }
 
 // HOME: tocco breve = va alla posizione memorizzata; tenuto premuto 3 s = memorizza la posizione attuale
 static const uint32_t HOME_HOLD_MS = 3000;
 static uint32_t homeT = 0;      // momento in cui e' stato premuto HOME (0 = non premuto)
 static bool homeDone = false;   // la posizione e' gia' stata memorizzata durante questa pressione
-
-static int dxccFind(const char *pfx) {
-  for (int i = 0; i < DXCC_N; i++) if (!strcmp(DXCC[i].pfx, pfx)) return i;
-  return -1;
-}
-
-static void updatePresets() {
-  for (int i = 0; i < 5; i++) {
-    int k = dxccFind(presetPfx[i]);
-    double az = 0, c;
-    if (k >= 0) azDist(DXCC[k].lat / 100.0, DXCC[k].lon / 100.0, az, c);
-    presetLbl[i] = String(presetPfx[i]) + " " + String((int)lround(az) % 360);
-  }
-}
 
 static void drawButton(int i, bool pressed = false, float prog = -1) {
   Btn &b = btn[i];
@@ -693,15 +705,15 @@ static void drawButton(int i, bool pressed = false, float prog = -1) {
   lcd.setFont(&fonts::FreeSansBold9pt7b);
   lcd.setTextDatum(textdatum_t::middle_center);
   lcd.setTextColor(pressed ? C_BG : C_TXT);
-  String l = (i >= B_P1 && i <= B_P5) ? presetLbl[i - B_P1] : String(b.lbl);
-  if (i == B_HOME) l = cfgHome < 0 ? String("HOME  (hold 3 s to save)") : "HOME  " + String((int)lround(cfgHome)) + " deg";
+  String l = String(b.lbl);
+  if (i == B_HOME) l = cfgHome < 0 ? String("HOME (hold 3 s)") : "HOME  " + String((int)lround(cfgHome)) + " deg";
   lcd.drawString(l, b.x + b.w / 2, b.y + b.h / 2 - (prog >= 0 ? 4 : 0));
   // barra di avanzamento mentre si tiene premuto HOME per memorizzare
   if (prog >= 0) lcd.fillRect(b.x + 8, b.y + b.h - 10, (int)((b.w - 16) * (prog > 1 ? 1 : prog)), 5, C_BG);
 }
 
 static void drawAllButtons() {
-  lcd.fillRect(PX, 222, 320, 258, C_PANEL);
+  lcd.fillRect(PX, INFO_Y + INFO_H, 320, 480 - INFO_Y - INFO_H, C_PANEL);
   for (int i = 0; i < B_N; i++) drawButton(i);
 }
 
@@ -730,9 +742,9 @@ static void clkBox(String &last, const String &txt, int x, int y, int w, int h, 
   clk.setTextDatum(dt);
   int tx = dt == textdatum_t::middle_right ? w - 4 : dt == textdatum_t::middle_left ? 4 : w / 2;
   clk.drawString(txt, tx, h / 2);
-  lcd.setClipRect(x, y, w, h);
+  lcdClip(x, y, w, h);
   clk.pushSprite(&lcd, x, y);
-  lcd.clearClipRect();
+  lcdUnclip();
 }
 
 static void drawClock(bool force = false) {
@@ -800,7 +812,7 @@ static const int CX_PORT = 4540;
 static const int CX_MAX = 30;                                   // spot piu' recenti ricevuti dallo script
 static const int CX_ROWS = 8, CX_RY = 82, CX_RH = 44;           // 8 righe da 44 px
 static const int CX_BW = 110, CX_BH = 40, CX_BY = 4;            // pulsante BANDS in alto
-static const int CX_BANDX = 366;
+static const int CX_BANDX = 318;   // a sinistra della barra di navigazione
 static const int CX_PVX = 600, CX_NXX = 692, CX_PW = 88, CX_PY = 438, CX_PH = 38;  // pulsanti PREV / NEXT (scorrono l'elenco)
 struct CxSpot { float freq; char call[14]; char name[28]; int az; int km; char st; int8_t b; };
 static CxSpot cxAll[CX_MAX], cxTmp[CX_MAX];   // tutti gli spot ricevuti
@@ -815,6 +827,8 @@ static bool bannerOn = false;
 static const int BAN_Y = 420;                 // avviso NEW DXCC: fascia rossa in basso, su tutte le pagine
 static const uint32_t BAN_MS = 60000;         // quanto resta visibile (60 secondi)
 static uint32_t bannerT = 0;
+static bool bannerDirty = false;             // l'avviso va disegnato (appena nato o dopo un ridisegno della pagina)
+static void applyClip();
 
 static bool cxSplit(const String &l, String *p, int n) {
   int st = 0;
@@ -932,7 +946,7 @@ static void cxAlert() {
     if (cxWasSeen(k)) continue;
     cxSeen[cxSeenI] = k;
     cxSeenI = (cxSeenI + 1) % 32;
-    if (cxPrimed && page != 2) { banner = q; bannerOn = true; bannerT = millis(); }
+    if (cxPrimed && page != 2) { banner = q; bannerOn = true; bannerT = millis(); bannerDirty = true; applyClip(); }
   }
   cxPrimed = true;
 }
@@ -949,9 +963,9 @@ static void drawBanner() {
   clk.drawString(String(BANDN[banner.b]) + "  " + String(banner.freq, 1) + " kHz   az " + String(banner.az) + "   " +
                      String(banner.km) + " km   -   tap to rotate",
                  12, 41);
-  lcd.setClipRect(20, BAN_Y, 760, 56);
+  lcd.setClipRect(20, BAN_Y, 760, 56);   // l'avviso scrive nella sua fascia, esclusa per le pagine
   clk.pushSprite(&lcd, 20, BAN_Y);
-  lcd.clearClipRect();
+  lcdUnclip();
 }
 
 // una riga dell'elenco: disegnata nello sprite e inviata allo schermo tutta insieme (senza sfarfallio)
@@ -985,9 +999,9 @@ static void cxRow(int i) {
       clk.drawString(q.st == 'N' ? "NEW" : q.st == 'C' ? "QSL" : "BAND", 702, CX_RH / 2);
     }
   }
-  lcd.setClipRect(20, CX_RY + i * CX_RH, 760, CX_RH);
+  lcdClip(20, CX_RY + i * CX_RH, 760, CX_RH);
   clk.pushSprite(&lcd, 20, CX_RY + i * CX_RH);
-  lcd.clearClipRect();
+  lcdUnclip();
 }
 
 static void cxButton(int x, int y, int w, int h, const char *txt) {
@@ -1216,6 +1230,21 @@ static const char *tzAlarmText(char c) {
 // Avviso rosso su tutte le pagine (tranne TAURUS, dove si vede gia'): allarmi e avvisi importanti.
 // Codice: 256 + lettera per un allarme, lettera per un avviso, 0 = niente.
 static bool ampBanOn = false;
+static bool ampBanDirty = false;
+static int fullScr = 0;   // > 0 durante le schermate a tutto schermo (SETUP, tastiera, bande): niente fasce escluse
+static void applyClip() {
+  clipY0 = 0; clipY1 = 480;
+  if (!fullScr) {
+    if (ampBanOn && page != 3 && page != 4) clipY0 = 60;
+    if (bannerOn && page != 2) clipY1 = BAN_Y;
+  }
+  lcdUnclip();
+}
+// da mettere all'inizio delle schermate a tutto schermo: toglie le fasce escluse e le rimette all'uscita
+struct FullScreen {
+  FullScreen() { fullScr++; applyClip(); }
+  ~FullScreen() { fullScr--; applyClip(); bannerDirty = ampBanDirty = true; }
+};
 static int ampBanCode = 0, ampDismiss = 0;
 static int ampCode() {
   if (!tzFresh()) return 0;
@@ -1236,7 +1265,7 @@ static void drawAmpBanner() {
   clk.drawString("tap to open the TAURUS page", 12, 41);
   lcd.setClipRect(20, 4, 760, 56);
   clk.pushSprite(&lcd, 20, 4);
-  lcd.clearClipRect();
+  lcdUnclip();
 }
 
 static void tzBtn(int i, bool pressed, float prog = -1) {
@@ -1280,9 +1309,9 @@ static void tzTile(String &last, int x, int y, int w, int h, const char *lab, co
   else clk.setFont(&fonts::FreeSansBold18pt7b);
   clk.setTextColor(col);
   clk.drawString(val, w / 2, h - 15);
-  lcd.setClipRect(x, y, w, h);
+  lcdClip(x, y, w, h);
   clk.pushSprite(&lcd, x, y);
-  lcd.clearClipRect();
+  lcdUnclip();
 }
 
 static String tzNum(float v) { return (v == (int)v) ? String((int)v) : String(v, 1); }
@@ -1321,9 +1350,9 @@ static void tzBar(String &last, int y, const char *lab, float value, float minv,
   clk.setTextColor(C_TXT);
   clk.setTextDatum(textdatum_t::middle_right);
   clk.drawString(txt, 752 - 2, BY + BH / 2);
-  lcd.setClipRect(24, y, 752, 48);
+  lcdClip(24, y, 752, 48);
   clk.pushSprite(&lcd, 24, y);
-  lcd.clearClipRect();
+  lcdUnclip();
 }
 
 static void drawTaurus(bool force) {
@@ -1342,12 +1371,12 @@ static void drawTaurus(bool force) {
 
   // intestazione: stato
   String hs; uint16_t hc;
-  if (!ok) { hs = tzLink == 5 ? "CONNECTING..." : "NO DATA"; hc = C_AMBER; }
+  if (!ok) { hs = tzLink == 5 ? "CONNECTING" : "NO DATA"; hc = C_AMBER; }
   else if (tz.alarm != 'N') { hs = "ALARM"; hc = C_RED; }
   else if (tz.tx) { hs = "ON AIR"; hc = C_RED; }
   else if (tz.op) { hs = "OPERATE"; hc = cOk; }
   else { hs = "STANDBY"; hc = C_DIM; }
-  clkBox(tzHdrSig, hs, 190, 6, 290, 40, &fonts::FreeSansBold18pt7b, 1.0f, hc, textdatum_t::middle_left, force);
+  clkBox(tzHdrSig, hs, 190, 6, 244, 40, &fonts::FreeSansBold18pt7b, 1.0f, hc, textdatum_t::middle_left, force);
 
   // barre: potenza (con picco), corrente, ROS d'antenna (solo in trasmissione)
   float pmax = tz.level == 'H' ? 2000 : tz.level == 'M' ? 1000 : 500;
@@ -1502,8 +1531,10 @@ static void mtTick(LGFX_Sprite &s, float f, bool major, const char *lbl, uint16_
 // disegna il quadrante: m = 0 SWR, m = 1 potenza (fondo scala pmax)
 static void mtFaceDraw(int m, int pmax) {
   LGFX_Sprite &s = *mtFace[m];
-  uint16_t bez = lcd.color565(34, 36, 42), face = lcd.color565(238, 228, 196), ink = lcd.color565(25, 25, 25);
-  uint16_t red = lcd.color565(200, 30, 30), amb = lcd.color565(225, 145, 20), tit = lcd.color565(110, 95, 70);
+  // quadrante arancione retroilluminato, come gli strumenti vintage
+  uint16_t bez = lcd.color565(34, 36, 42), face = lcd.color565(250, 165, 60), ink = lcd.color565(25, 18, 10);
+  uint16_t red = lcd.color565(150, 20, 20), amb = lcd.color565(245, 215, 50), tit = lcd.color565(95, 45, 10);
+  uint16_t grn = lcd.color565(20, 125, 45);
   s.fillScreen(C_BG);
   s.fillRoundRect(0, 0, MT_W, MT_H, 16, bez);
   s.fillRoundRect(8, 8, MT_W - 16, MT_H - 16, 12, face);
@@ -1511,7 +1542,8 @@ static void mtFaceDraw(int m, int pmax) {
   s.setTextColor(ink);
   s.setFont(&fonts::FreeSansBold9pt7b);
   if (m == 0) {
-    // zona gialla 2..3, zona rossa da 3 in su
+    // zona verde 1..2, zona gialla 2..3, zona rossa da 3 in su
+    s.fillArc(MT_CX, MT_CY, MT_R + 1, MT_R - 7, mtDeg(mtSwrPos(1)), mtDeg(mtSwrPos(2)), grn);
     s.fillArc(MT_CX, MT_CY, MT_R + 1, MT_R - 7, mtDeg(mtSwrPos(2)), mtDeg(mtSwrPos(3)), amb);
     s.fillArc(MT_CX, MT_CY, MT_R + 1, MT_R - 7, mtDeg(mtSwrPos(3)), mtDeg(1), red);
     static const float MAJ[5] = {1, 1.5, 2, 3, 5};
@@ -1570,7 +1602,7 @@ static MtRect mtPeakBox(float pk) {
 static void mtRender(int m, MtRect r) {
   r.x0 = max(r.x0, 0); r.y0 = max(r.y0, 0); r.x1 = min(r.x1, MT_W); r.y1 = min(r.y1, MT_H);
   if (r.x0 >= r.x1 || r.y0 >= r.y1) return;
-  uint16_t ink = lcd.color565(20, 20, 20), shadow = lcd.color565(205, 194, 162), plate = lcd.color565(30, 32, 38);
+  uint16_t ink = lcd.color565(225, 0, 0), shadow = lcd.color565(195, 120, 40), plate = lcd.color565(30, 32, 38);   // lancetta rossa, ombra arancio scuro
   int tx, ty; mtTip(mtVal[m], tx, ty);
   float pk = m ? mtPkShown : 0;
   int px[3], py[3]; if (pk > 0.005f) mtPeakTri(pk, px, py);
@@ -1579,7 +1611,7 @@ static void mtRender(int m, MtRect r) {
     for (int x = r.x0; x < r.x1; x += MT_TW) {
       int w = min(MT_TW, r.x1 - x), h = min(MT_TH, r.y1 - y);
       mtFace[m]->pushSprite(&t, -x, -y);   // copia solo la parte di quadrante che serve
-      if (pk > 0.005f) t.fillTriangle(px[0] - x, py[0] - y, px[1] - x, py[1] - y, px[2] - x, py[2] - y, lcd.color565(210, 30, 30));
+      if (pk > 0.005f) t.fillTriangle(px[0] - x, py[0] - y, px[1] - x, py[1] - y, px[2] - x, py[2] - y, lcd.color565(20, 60, 200));   // picco: blu, a contrasto con il quadrante arancione e la lancetta rossa
       if (y < MT_PL) {
         t.setClipRect(0, 0, MT_TW, MT_PL - y);   // la lancetta sparisce sotto la targhetta
         t.drawWedgeLine(MT_CX + 4 - x, MT_CY + 4 - y, tx + 4 - x, ty + 4 - y, 2.4f, 0.6f, shadow);   // ombra
@@ -1597,9 +1629,9 @@ static void mtRender(int m, MtRect r) {
         t.setTextColor(C_DIM);
         t.drawString(mtSm[m], MT_CX - x, MT_PL + 74 - y);
       }
-      lcd.setClipRect(MT_X[m] + x, MT_Y + y, w, h);
+      lcdClip(MT_X[m] + x, MT_Y + y, w, h);
       t.pushSprite(&lcd, MT_X[m] + x, MT_Y + y);
-      lcd.clearClipRect();
+      lcdUnclip();
     }
   }
 }
@@ -1778,6 +1810,7 @@ static void waitTap(int &x, int &y) {
 
 // ------------------------------------------------------------------ tastiera su schermo
 static bool editText(const char *title, String &val, int mode /*0 litere mici,1 mari,2 simboluri*/) {
+  FullScreen fs;
   static const char *rows[3][4] = {
       {"1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm.-_"},
       {"1234567890", "QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM.-_"},
@@ -1893,6 +1926,7 @@ static void wifiStart() {
 static void redrawAll();
 
 static void settingsScreen() {
+  FullScreen fs;
   String loc = cfgLoc, ssid = cfgSsid, pass = cfgPass, host = cfgHost, port = String(cfgPort);
   const char *lbl[5] = {"Locator (QTH)", "WiFi network", "WiFi password", "Computer IP", "rotctld port"};
   while (true) {
@@ -1926,7 +1960,7 @@ static void settingsScreen() {
     lcd.setTextColor(C_DIM);
     lcd.drawString("Locator: 4, 6 or 8 characters (e.g. JN72IB).", 20, 400);
     lcd.drawString("On the PC: run gs232_bridge.py (port 4533).", 20, 420);
-    lcd.drawString("IU6CWS station panel  v2.0", 20, 448);
+    lcd.drawString("IU6CWS station panel  v2.1", 20, 448);
 
     int tx, ty; waitTap(tx, ty);
     if (tx >= 636 && tx < 786 && ty >= 126 && ty < 178) { pickNetwork(ssid); continue; }
@@ -1950,7 +1984,6 @@ static void settingsScreen() {
       tgtBear = NAN; tgtPfx = ""; tgtX = -1;
       mapFull = true;
       renderMap();
-      updatePresets();
       if (netChanged) wifiStart();
       return;
     }
@@ -1980,6 +2013,7 @@ static void bandBtn(int i, bool on) {
 
 // scelta delle bande da tracciare: valgono per l'elenco spot e per gli avvisi "NEW DXCC"
 static void bandsScreen() {
+  FullScreen fs;
   uint32_t m = cfgBands;
   lcd.fillScreen(C_BG);
   lcd.setFont(&fonts::FreeSansBold12pt7b);
@@ -2015,6 +2049,384 @@ static void bandsScreen() {
       else if (tx >= 600 && tx < 780) return;
     }
   }
+}
+
+// ------------------------------------------------------------------ commutatore d'antenna (pagina ANT)
+// Il commutatore (TTGO T-Display, progetto Antenna_Switch_IU6CWS) tiene nomi, tabella delle bande e antenna attiva:
+// il display li legge con  GET /api/status?fmt=txt  e manda i comandi con /api/select, /api/mode, /api/map, /api/name.
+// In AUTO l'antenna la sceglie il commutatore stesso dalla frequenza che MacLoggerDX trasmette in rete.
+// Quando l'amplificatore TAURUS e' in ON AIR il display lo segnala al commutatore (/api/tx), che non commuta in trasmissione.
+static const int ANT_N = 5, ANT_NB = 11;   // 5 antenne, bande da 160M a 6M (i primi 11 nomi di BANDN)
+struct AntState { int ant, autoM, pending, tx, band; uint32_t freq; String radio; String name[ANT_N]; uint8_t map[ANT_NB]; };
+static AntState an = {1, 1, 0, 0, -1, 0, "", {"", "", "", "", ""}, {0}};
+static uint8_t antLink = 5;        // 0 commutatore non raggiungibile, 2 collegato, 5 non ancora interrogato
+static bool antSeen = false;       // il commutatore ha risposto almeno una volta da quando il display e' acceso
+static uint32_t antOkAt = 0, antNext = 0, antWait = 3000;
+static String antHdrSig, antFrqSig, antTileSig[ANT_N], antBandSig[ANT_NB], antModeSig, antMsgSig;
+static int antHold = -1;           // tessera antenna tenuta premuta (tenuta 1,5 s = rinomina)
+static uint32_t antHoldT = 0;
+static bool antHoldDone = false;
+static const uint32_t ANT_HOLD_MS = 1500;
+// geometria
+static const int AT_Y = 64, AT_W = 144, AT_H = 150, AT_DX = 152;          // tessere antenne
+static const int AM_Y = 226, AM_H = 56, AM_W = 180;                       // AUTO / MANUAL
+static const int AB_Y = 318, AB_H = 66, AB_W = 62, AB_DX = 68;            // tabella bande
+static const int AS_X = 24, AS_Y = 400, AS_W = 150, AS_H = 52;            // SETUP
+
+static int antTileX(int i) { return 24 + i * AT_DX; }
+static int antBandX(int i) { return 24 + i * AB_DX; }
+
+static String urlEnc(const String &s) {
+  String o;
+  const char *hex = "0123456789ABCDEF";
+  for (unsigned i = 0; i < s.length(); i++) {
+    char c = s[i];
+    if (isalnum((uint8_t)c) || c == '-' || c == '_' || c == '.') o += c;
+    else { o += '%'; o += hex[(c >> 4) & 15]; o += hex[c & 15]; }
+  }
+  return o;
+}
+
+// GET al commutatore; restituisce il codice HTTP (0 = nessuna risposta) e il testo della risposta.
+// Tempi brevi: il commutatore e' nella rete di casa; se non risponde si riprova sempre piu' di rado.
+static int antHttp(const String &path, String &body) {
+  body = "";
+  if (WiFi.status() != WL_CONNECTED) return 0;
+  WiFiClient c;
+  if (!c.connect(cfgAntIp.c_str(), 80, 600)) return 0;
+  c.setNoDelay(true);
+  c.print("GET " + path + " HTTP/1.0\r\nHost: " + cfgAntIp + "\r\nConnection: close\r\n\r\n");
+  String r;
+  r.reserve(512);
+  uint32_t t = millis();
+  while (millis() - t < 1000) {
+    while (c.available()) r += (char)c.read();
+    if (!c.connected() && !c.available()) break;
+    delay(1);
+  }
+  c.stop();
+  int code = r.startsWith("HTTP/") ? r.substring(r.indexOf(' ') + 1).toInt() : 0;
+  int p = r.indexOf("\r\n\r\n");
+  if (p >= 0) body = r.substring(p + 4);
+  return code;
+}
+
+static bool antParse(const String &b) {
+  if (b.indexOf("end=1") < 0) return false;
+  int s = 0;
+  while (s < (int)b.length()) {
+    int e = b.indexOf('\n', s);
+    if (e < 0) e = b.length();
+    String l = b.substring(s, e);
+    s = e + 1;
+    int q = l.indexOf('=');
+    if (q < 1) continue;
+    String k = l.substring(0, q), v = l.substring(q + 1);
+    if (k == "ant") an.ant = v.toInt();
+    else if (k == "auto") an.autoM = v.toInt();
+    else if (k == "pending") an.pending = v.toInt();
+    else if (k == "tx") an.tx = v.toInt();
+    else if (k == "freq") an.freq = strtoul(v.c_str(), nullptr, 10);
+    else if (k == "band") an.band = v.toInt();
+    else if (k == "radio") an.radio = v;
+    else if (k.length() == 2 && k[0] == 'n' && k[1] >= '1' && k[1] <= '5') an.name[k[1] - '1'] = v;
+    else if (k == "map") {
+      int i = 0, a = 0;
+      while (i < ANT_NB && a <= (int)v.length()) {
+        int z = v.indexOf(',', a);
+        if (z < 0) z = v.length();
+        an.map[i++] = (uint8_t)v.substring(a, z).toInt();
+        a = z + 1;
+      }
+    }
+  }
+  return true;
+}
+
+// invia un comando (o la sola lettura) e aggiorna lo stato; restituisce il codice HTTP
+static int antCmd(const String &path) {
+  String b;
+  int code = antHttp(path + (path.indexOf('?') >= 0 ? "&" : "?") + "fmt=txt", b);
+  if (code && antParse(b)) {
+    antLink = 2; antOkAt = millis(); antWait = 3000; antSeen = true;
+  } else {
+    antLink = 0;
+    antWait = antWait * 2 > 30000 ? 30000 : antWait * 2;
+    antNext = millis() + antWait;
+    code = 0;
+  }
+  return code;
+}
+
+static void antPoll() { antCmd("/api/status"); }
+
+static void antSelect(int n) {
+  if (tzFresh() && tz.tx) { String b; antHttp("/api/tx?on=1", b); }   // prima avvisa che l'amplificatore e' in aria
+  int code = antCmd("/api/select?ant=" + String(n));
+  if (!code) say("Antenna switch not responding");
+  else if (code == 409) say("On air: ANTENNA " + String(n) + " after TX");
+}
+
+static void antSetName(int n, String v) {
+  v.trim();
+  if (!antCmd("/api/name?n=" + String(n) + "&v=" + urlEnc(v))) say("Antenna switch not responding");
+}
+
+// in sottofondo: il commutatore sa quando l'amplificatore trasmette (TAURUS > MORE > MONITOR deve essere ON)
+static void antTxTick(uint32_t now) {
+  static bool sentOn = false;
+  static uint32_t lastSend = 0;
+  // finche' il commutatore non ha mai risposto lo cerchiamo una volta al minuto (al massimo 5 volte):
+  // se non c'e' (o non e' acceso) il display non perde tempo in tentativi di connessione
+  static uint32_t lastProbe = 0;
+  static uint8_t probes = 0;
+  if (!antSeen) {
+    if (probes < 5 && WiFi.status() == WL_CONNECTED && now > 15000 && (lastProbe == 0 || now - lastProbe >= 60000)) {
+      lastProbe = now; probes++;
+      antPoll();
+    }
+    return;
+  }
+  bool want = tzFresh() && tz.tx;
+  if (!want && !sentOn) return;
+  if (antLink == 0 && now < antNext) return;    // commutatore spento o non raggiungibile: non blocchiamo il display
+  if (want && now - lastSend < 1000) return;
+  String b;
+  lastSend = now;
+  if (antHttp(String("/api/tx?on=") + (want ? "1" : "0"), b)) sentOn = want;
+  else { antLink = 0; antWait = antWait * 2 > 30000 ? 30000 : antWait * 2; antNext = now + antWait; }
+}
+
+static void antTile(int i, bool pressed, bool force) {
+  bool on = antLink == 2 && an.ant == i + 1, wait = antLink == 2 && an.pending == i + 1;
+  String bands;
+  for (int b = 0; b < ANT_NB; b++) if (an.map[b] == i + 1) { if (bands.length()) bands += ' '; bands += String(BANDN[b]).substring(0, String(BANDN[b]).length() - 1); }
+  String sig = String(on) + wait + pressed + an.name[i] + "|" + bands + antLink;
+  if (!force && sig == antTileSig[i]) return;
+  antTileSig[i] = sig;
+  int x = antTileX(i);
+  lcd.fillRoundRect(x, AT_Y, AT_W, AT_H, 10, on ? C_GREEN : C_BTN);
+  uint16_t bc = pressed ? C_TXT : wait ? C_AMBER : C_GRID;
+  lcd.drawRoundRect(x, AT_Y, AT_W, AT_H, 10, bc);
+  if (pressed || wait) lcd.drawRoundRect(x + 1, AT_Y + 1, AT_W - 2, AT_H - 2, 9, bc), lcd.drawRoundRect(x + 2, AT_Y + 2, AT_W - 4, AT_H - 4, 8, bc);
+  lcd.setTextDatum(textdatum_t::middle_center);
+  lcd.setFont(&fonts::FreeSansBold24pt7b);
+  lcd.setTextColor(antLink == 2 ? C_TXT : C_DIM);
+  lcd.drawString(String(i + 1), x + AT_W / 2, AT_Y + 46);
+  lcd.setFont(&fonts::FreeSansBold12pt7b);
+  String nm = an.name[i].length() ? an.name[i] : String("---");
+  while (nm.length() > 1 && lcd.textWidth(nm) > AT_W - 10) nm.remove(nm.length() - 1);
+  lcd.drawString(nm, x + AT_W / 2, AT_Y + 98);
+  lcd.setFont(&fonts::Font2);
+  lcd.setTextColor(on ? C_TXT : C_DIM);
+  while (bands.length() > 1 && lcd.textWidth(bands) > AT_W - 8) bands.remove(bands.length() - 1);
+  lcd.drawString(bands, x + AT_W / 2, AT_Y + 130);
+}
+
+static void antModeBtns(bool force) {
+  String sig = String(antLink) + an.autoM;
+  if (!force && sig == antModeSig) return;
+  antModeSig = sig;
+  for (int k = 0; k < 2; k++) {
+    bool sel = antLink == 2 && (k == 0 ? an.autoM : !an.autoM);
+    int x = 24 + k * (AM_W + 8);
+    lcd.fillRoundRect(x, AM_Y, AM_W, AM_H, 10, sel ? C_AMBER : C_BTN);
+    lcd.drawRoundRect(x, AM_Y, AM_W, AM_H, 10, C_GRID);
+    lcd.setFont(&fonts::FreeSansBold12pt7b);
+    lcd.setTextDatum(textdatum_t::middle_center);
+    lcd.setTextColor(sel ? C_BG : C_TXT);
+    lcd.drawString(k == 0 ? "AUTO" : "MANUAL", x + AM_W / 2, AM_Y + AM_H / 2);
+  }
+}
+
+static void antBandBtn(int i, bool force) {
+  bool cur = antLink == 2 && an.band == i;
+  String sig = String(cur) + an.map[i] + antLink;
+  if (!force && sig == antBandSig[i]) return;
+  antBandSig[i] = sig;
+  int x = antBandX(i);
+  lcd.fillRoundRect(x, AB_Y, AB_W, AB_H, 8, an.map[i] ? C_BTNB : C_PANEL);
+  lcd.drawRoundRect(x, AB_Y, AB_W, AB_H, 8, cur ? C_AMBER : C_GRID);
+  if (cur) lcd.drawRoundRect(x + 1, AB_Y + 1, AB_W - 2, AB_H - 2, 7, C_AMBER);
+  lcd.setTextDatum(textdatum_t::middle_center);
+  lcd.setFont(&fonts::FreeSansBold9pt7b);
+  lcd.setTextColor(cur ? C_AMBER : C_DIM);
+  lcd.drawString(BANDN[i], x + AB_W / 2, AB_Y + 18);
+  lcd.setFont(&fonts::FreeSansBold12pt7b);
+  lcd.setTextColor(an.map[i] ? C_TXT : C_DIM);
+  lcd.drawString(an.map[i] ? String(an.map[i]) : String("-"), x + AB_W / 2, AB_Y + 46);
+}
+
+static void drawAnt(bool force) {
+  if (force) {
+    lcd.fillScreen(C_BG);
+    lcd.setFont(&fonts::FreeSansBold18pt7b);
+    lcd.setTextDatum(textdatum_t::middle_left);
+    lcd.setTextColor(C_AMBER);
+    lcd.drawString("ANTENNA", 24, 26);
+    drawNav();
+    lcd.drawFastHLine(24, 52, 752, C_GRID);
+    lcd.setFont(&fonts::FreeSans9pt7b);
+    lcd.setTextColor(C_DIM);
+    lcd.setTextDatum(textdatum_t::middle_left);
+    lcd.drawString("AUTO: antenna for each band  (tap a band to change it)", 24, 302);
+    lcd.fillRoundRect(AS_X, AS_Y, AS_W, AS_H, 10, C_BTNB);
+    lcd.drawRoundRect(AS_X, AS_Y, AS_W, AS_H, 10, C_GRID);
+    lcd.setFont(&fonts::FreeSansBold12pt7b);
+    lcd.setTextDatum(textdatum_t::middle_center);
+    lcd.setTextColor(C_TXT);
+    lcd.drawString("SETUP", AS_X + AS_W / 2, AS_Y + AS_H / 2);
+    antModeSig = antHdrSig = antFrqSig = antMsgSig = "";
+  }
+  // intestazione: stato del collegamento, trasmissione, modo
+  String hs; uint16_t hc;
+  if (antLink == 5) { hs = "CONNECTING"; hc = C_AMBER; }
+  else if (antLink != 2) { hs = "NO LINK"; hc = C_RED; }
+  else if (an.tx) { hs = "ON AIR"; hc = C_RED; }
+  else if (an.autoM) { hs = "AUTO"; hc = lcd.color565(90, 220, 120); }
+  else { hs = "MANUAL"; hc = C_AMBER; }
+  clkBox(antHdrSig, hs, 210, 6, 224, 40, &fonts::FreeSansBold18pt7b, 1.0f, hc, textdatum_t::middle_left, force);
+
+  for (int i = 0; i < ANT_N; i++) antTile(i, antHold == i && !antHoldDone, force);
+  antModeBtns(force);
+  // frequenza ricevuta dal commutatore (da MacLoggerDX)
+  String f;
+  if (antLink != 2) f = "";
+  else if (!an.freq) f = "no frequency";
+  else {
+    char b[24];
+    snprintf(b, sizeof(b), "%lu.%03lu MHz", (unsigned long)(an.freq / 1000000UL), (unsigned long)((an.freq / 1000UL) % 1000UL));
+    f = b;
+    if (an.band >= 0 && an.band < ANT_NB) f += String("   ") + BANDN[an.band];
+  }
+  clkBox(antFrqSig, f, 404, AM_Y, 372, AM_H, &fonts::FreeSans18pt7b, 1.0f, an.freq ? C_BEAM : C_DIM, textdatum_t::middle_right, force);
+  for (int i = 0; i < ANT_NB; i++) antBandBtn(i, force);
+  // riga in basso: messaggio, nome della radio o suggerimento
+  String m; uint16_t mc = C_DIM;
+  if (toast.length() && millis() - toastT < 6000) { m = toast; mc = C_TXT; }
+  else if (antLink == 0) { m = "Switch " + cfgAntIp + " not responding - check SETUP"; mc = C_RED; }
+  else if (antLink == 2 && an.pending) { m = "On air: ANTENNA " + String(an.pending) + " after TX"; mc = C_AMBER; }
+  else if (antLink == 2 && an.radio.length()) m = an.radio + "  -  hold an antenna 1.5 s to rename it";
+  else m = "Hold an antenna 1.5 s to rename it";
+  clkBox(antMsgSig, m, 190, AS_Y + 8, 586, 36, &fonts::FreeSans12pt7b, 1.0f, mc, textdatum_t::middle_left, force);
+}
+
+// SETUP della pagina ANT: indirizzo del commutatore e nomi delle 5 antenne
+static void antSetupScreen() {
+  FullScreen fs;
+  String ip = cfgAntIp, nm[ANT_N];
+  for (int i = 0; i < ANT_N; i++) nm[i] = an.name[i];
+  while (true) {
+    lcd.fillScreen(C_BG);
+    lcd.setFont(&fonts::FreeSansBold12pt7b);
+    lcd.setTextDatum(textdatum_t::top_left);
+    lcd.setTextColor(C_TXT);
+    lcd.drawString("ANTENNA SWITCH SETUP", 20, 14);
+    for (int i = 0; i < 6; i++) {
+      int y = 54 + i * 56;
+      lcd.setFont(&fonts::FreeSans12pt7b);
+      lcd.setTextColor(C_DIM);
+      lcd.drawString(i == 0 ? String("Switch IP") : "Antenna " + String(i), 20, y + 12);
+      lcd.fillRoundRect(220, y, 400, 48, 6, C_PANEL);
+      lcd.drawRoundRect(220, y, 400, 48, 6, C_GRID);
+      lcd.setTextColor(C_TXT);
+      lcd.drawString(i == 0 ? ip : nm[i - 1], 234, y + 12);
+    }
+    lcd.setFont(&fonts::FreeSansBold9pt7b);
+    lcd.setTextDatum(textdatum_t::middle_center);
+    lcd.fillRoundRect(400, 404, 180, 60, 8, C_GREEN);
+    lcd.drawString("SAVE", 490, 434);
+    lcd.fillRoundRect(600, 404, 180, 60, 8, C_RED);
+    lcd.drawString("CANCEL", 690, 434);
+    lcd.setTextDatum(textdatum_t::top_left);
+    lcd.setFont(&fonts::Font2);
+    lcd.setTextColor(C_DIM);
+    lcd.drawString("Names are saved in the switch.", 20, 404);
+    lcd.drawString("IP: see the router (antenna-switch).", 20, 424);
+    lcd.drawString(antLink == 2 ? "Switch connected" : "Switch not connected", 20, 448);
+
+    int tx, ty; waitTap(tx, ty);
+    if (ty >= 404 && ty < 464 && tx >= 600) return;
+    if (ty >= 404 && ty < 464 && tx >= 400 && tx < 580) {
+      ip.trim();
+      bool ipChanged = ip != cfgAntIp;
+      if (ipChanged) { cfgAntIp = ip; saveCfg(); antLink = 5; antWait = 3000; }
+      antPoll();
+      if (antLink != 2) { if (ipChanged) say("Switch " + cfgAntIp + " not responding"); return; }
+      for (int i = 0; i < ANT_N; i++) if (nm[i] != an.name[i]) antSetName(i + 1, nm[i]);
+      return;
+    }
+    for (int i = 0; i < 6; i++) {
+      int y = 54 + i * 56;
+      if (tx >= 220 && tx < 620 && ty >= y && ty < y + 48) {
+        if (i == 0) editText("IP of the antenna switch (e.g. 192.168.1.40)", ip, 2);
+        else editText(("Name of antenna " + String(i)).c_str(), nm[i - 1], 1);
+      }
+    }
+  }
+}
+
+static void antPress(int x, int y) {
+  if (y >= AT_Y && y < AT_Y + AT_H) {
+    for (int i = 0; i < ANT_N; i++) {
+      if (x >= antTileX(i) && x < antTileX(i) + AT_W) {
+        antHold = i; antHoldT = millis() ? millis() : 1; antHoldDone = false;
+        antTile(i, true, false);
+        return;
+      }
+    }
+    return;
+  }
+  if (y >= AM_Y && y < AM_Y + AM_H && x >= 24 && x < 24 + 2 * AM_W + 8) {
+    bool wantAuto = x < 24 + AM_W;
+    if (!antCmd(String("/api/mode?auto=") + (wantAuto ? "1" : "0"))) say("Antenna switch not responding");
+    drawAnt(false);
+    return;
+  }
+  if (y >= AB_Y && y < AB_Y + AB_H) {
+    for (int i = 0; i < ANT_NB; i++) {
+      if (x >= antBandX(i) && x < antBandX(i) + AB_W) {   // - -> 1 -> 2 -> 3 -> 4 -> 5 -> -
+        if (antLink != 2) { say("Antenna switch not connected"); drawAnt(false); return; }
+        int a = (an.map[i] + 1) % (ANT_N + 1);
+        if (!antCmd("/api/map?band=" + String(i) + "&ant=" + String(a))) say("Antenna switch not responding");
+        drawAnt(false);
+        return;
+      }
+    }
+    return;
+  }
+  if (x >= AS_X && x < AS_X + AS_W && y >= AS_Y && y < AS_Y + AS_H) {
+    antSetupScreen();
+    redrawAll();
+  }
+}
+
+static void antRelease() {
+  int i = antHold;
+  antHold = -1;
+  if (i < 0) return;
+  if (!antHoldDone) antSelect(i + 1);
+  antHoldDone = false;
+  drawAnt(false);
+  antTile(i, false, false);
+}
+
+static void antLoop(uint32_t now) {
+  if (antHold >= 0 && !antHoldDone && millis() - antHoldT >= ANT_HOLD_MS) {   // tenuta lunga: rinomina
+    antHoldDone = true;
+    int i = antHold;
+    String v = an.name[i];
+    if (editText(("Name of antenna " + String(i + 1)).c_str(), v, 1)) antSetName(i + 1, v);
+    redrawAll();
+    return;
+  }
+  static uint32_t lastPoll = 0;
+  if (antHold < 0 && now - lastPoll >= 1000 && (antLink != 0 || now >= antNext)) {
+    lastPoll = now;
+    antPoll();
+  }
+  static uint32_t lastDraw = 0;
+  if (now - lastDraw >= 250) { lastDraw = now; drawAnt(false); }
 }
 
 // ------------------------------------------------------------------ azioni
@@ -2072,6 +2484,7 @@ static void goPage(int p) {
   if (p == 2) { cxLast = 0; cxOff = 0; }
   if (p == 4) { tzLast = 0; if (tzLink != 2) tzLink = 5; }
   if (p == 3) { tzSet = 0; tzOffT = 0; tzLast = 0; if (tzLink != 2) tzLink = 5; }
+  if (p == 5) { antHold = -1; if (antLink != 2) { antLink = 5; antWait = 3000; } antNext = 0; }
   redrawAll();
 }
 
@@ -2094,6 +2507,7 @@ static void onPress(int x, int y) {
   if (nv >= 0) { goPage(nv); return; }
   if (page == 3) { tzPress(x, y); return; }  // pagina amplificatore TAURUS
   if (page == 4) { mtPress(x, y); return; }  // pagina METER: OPERATE e INPUT
+  if (page == 5) { antPress(x, y); return; } // pagina ANT: commutatore d'antenna
   if (page == 1) return;                     // pagina orologio: solo la barra di navigazione
   if (page == 2) {  // pagina DX cluster: BANDS, PREV/NEXT, oppure tocco su uno spot per ruotare l'antenna
     if (y >= CX_BY && y < CX_BY + CX_BH && x >= CX_BANDX && x < CX_BANDX + CX_BW) {
@@ -2172,10 +2586,7 @@ static void onPress(int x, int y) {
       redrawAll();
       return;
     default:
-      if (b >= B_P1 && b <= B_P5) {
-        int k = dxccFind(presetPfx[b - B_P1]);
-        if (k >= 0) { setTarget(k, false, 0, 0); goAz(physFor(tgtBear)); }
-      }
+      break;
   }
   drawMapArea();
   drawInfo();
@@ -2220,15 +2631,24 @@ static void onRelease() {
   homeT = 0;
   if (page == 3) { tzRelease(); return; }
   if (page == 4) { mtRelease(); return; }
+  if (page == 5) { antRelease(); return; }
   if (page != 0) return;
   for (int i = 0; i < B_N; i++) drawButton(i);
 }
 
+static void redrawPage();
 static void redrawAll() {
+  applyClip();
+  redrawPage();
+  bannerDirty = ampBanDirty = true;   // gli avvisi si ridisegnano sopra nel prossimo giro di loop()
+}
+
+static void redrawPage() {
   if (page == 1) { drawClock(true); return; }
   if (page == 2) { drawCluster(true); return; }
   if (page == 3) { drawTaurus(true); return; }
   if (page == 4) { drawMeters(true); return; }
+  if (page == 5) { drawAnt(true); return; }
   lcd.fillScreen(C_BG);
   lcd.fillRect(PX, 0, 320, INFO_Y, C_PANEL);
   drawNav();
@@ -2287,7 +2707,6 @@ void setup() {
   setCenter(la, lo);
   renderMap();
   layoutButtons();
-  updatePresets();
   wifiStart();
   redrawAll();
   if (!cfgSsid.length()) { settingsScreen(); redrawAll(); }
@@ -2321,6 +2740,7 @@ void loop() {
     ArduinoOTA.setHostname(OTA_HOST);
     ArduinoOTA.setPassword(OTA_PASS);
     ArduinoOTA.onStart([]() {
+      fullScr++; applyClip();
       lcd.fillScreen(C_BG);
       lcd.setFont(&fonts::FreeSansBold18pt7b);
       lcd.setTextDatum(textdatum_t::middle_center);
@@ -2331,7 +2751,7 @@ void loop() {
     ArduinoOTA.onProgress([](unsigned int done, unsigned int total) {
       lcd.fillRect(100, 260, (int)(600.0f * done / total), 24, C_GREEN);
     });
-    ArduinoOTA.onError([](ota_error_t) { redrawAll(); });
+    ArduinoOTA.onError([](ota_error_t) { fullScr = 0; redrawAll(); });
     ArduinoOTA.begin();
     otaOn = true;
   }
@@ -2384,6 +2804,9 @@ void loop() {
   // amplificatore: lo stato si legge in sottofondo (tzTick); la pagina TAURUS lo mostra (tzLoop)
   tzTick(now);
   if (page == 3) tzLoop(now);
+  // commutatore d'antenna: pagina ANT e avviso "in trasmissione" quando l'amplificatore e' in ON AIR
+  if (page == 5) antLoop(now);
+  antTxTick(now);
   if (page == 4) {   // strumenti a lancetta: 25 aggiornamenti al secondo (si ridisegnano solo se qualcosa cambia)
     static uint32_t lastMt = 0;
     if (now - lastMt >= 40) { lastMt = now; drawMeters(false); }
@@ -2405,21 +2828,19 @@ void loop() {
     if (c == 0) ampDismiss = 0;
     bool want = c != 0 && page != 3 && page != 4 && c != ampDismiss;   // su METER l'allarme e' nella riga di stato
     if (want) {
-      static uint32_t lastAb = 0;
-      if (!ampBanOn || c != ampBanCode || now - lastAb >= 400) { ampBanOn = true; ampBanCode = c; lastAb = now; drawAmpBanner(); }
+      if (!ampBanOn || c != ampBanCode) { ampBanOn = true; ampBanCode = c; ampBanDirty = true; applyClip(); }
+      if (ampBanDirty) { ampBanDirty = false; drawAmpBanner(); }
     } else if (ampBanOn) {
       ampBanOn = false;
+      applyClip();
       if (page != 3) redrawAll();
     }
   }
-  // avviso NEW DXCC: dura 30 s, poi la pagina si ridisegna
+  // avviso NEW DXCC: dura BAN_MS (60 s), poi la pagina si ridisegna
   if (bannerOn) {
-    if (page == 2) bannerOn = false;
+    if (page == 2) { bannerOn = false; applyClip(); }
     else if (millis() - bannerT > BAN_MS) { bannerOn = false; redrawAll(); }   // millis() e non 'now': l'avviso puo' essere nato in questo stesso giro
-    else {
-      static uint32_t lastBn = 0;
-      if (now - lastBn >= 400) { lastBn = now; drawBanner(); }
-    }
+    else if (bannerDirty) { bannerDirty = false; drawBanner(); }   // una volta sola: la pagina non puo' piu' coprirlo
   }
   // controlliamo spesso, ma drawInfo() ridisegna solo se e' cambiato qualcosa (es. e' scaduto un messaggio)
   if (now - lastInfo > 250) { lastInfo = now; drawInfo(); }

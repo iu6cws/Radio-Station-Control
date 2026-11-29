@@ -1,0 +1,82 @@
+COMMUTATORE D'ANTENNA 5 USCITE - IU6CWS
+LilyGO TTGO T-Display ESP32 + 5 relè, in rete WiFi, comandato dalla pagina ANT del pannello
+Radio Station Control IU6CWS e da qualunque browser. In AUTO sceglie l'antenna dalla banda
+letta da MacLoggerDX.
+
+DISPLAY DEL COMMUTATORE
+  Mostra solo  ANTENNA x
+    verde = AUTO     ambra = MANUAL
+  Tasto GPIO35 (di solito quello a destra, USB in basso): antenna successiva (passa in MANUAL)
+  Tasto GPIO0  (di solito quello a sinistra):              AUTO <-> MANUAL
+  (se ti servono al contrario scambia BTN_NEXT e BTN_MODE in src/main.cpp)
+  Tasto GPIO35 tenuto premuto all'accensione: rifare la configurazione WiFi
+
+COLLEGAMENTI (connettore destro della scheda)
+  GPIO 25 -> relè antenna 1
+  GPIO 26 -> relè antenna 2
+  GPIO 27 -> relè antenna 3
+  GPIO 32 -> relè antenna 4
+  GPIO 33 -> relè antenna 5
+  5V      -> VCC scheda relè      G -> GND scheda relè
+  Si accende un solo relè alla volta (prima si spengono tutti, pausa 30 ms, poi quello nuovo).
+  Scheda relè a 5 V con optoisolatore che si accende con ingresso LOW: va bene cosi'.
+  Se i relè si accendono al contrario: in src/main.cpp metti RELAY_ACTIVE_LOW = false.
+  I moduli relè "da Arduino" NON portano RF di potenza: usali per comandare le bobine
+  (es. 12 V) del commutatore coassiale vero, oppure usa un ULN2803 con le bobine a 12 V.
+  Metti la scheda in una scatola metallica, con ferriti sui cavi: e' vicino a 1,5 kW.
+
+  Blocco TX via filo (consigliato): GPIO 37 tramite fotoaccoppiatore dall'uscita TX-GND
+  della radio, resistenza 10k da GPIO 37 a 3V. Poi in main.cpp: TX_INHIBIT_PIN = 37.
+
+PRIMA ACCENSIONE (WiFi)
+  1. Carica il firmware: apri questa cartella in VS Code (PlatformIO) e premi Upload (cavo USB-C).
+  2. Il display mostra WIFI SETUP. Con il telefono collegati alla rete ANTENNA-SWITCH-SETUP
+     e apri http://192.168.4.1
+  3. Scrivi rete e password, SAVE AND RESTART.
+  4. Sul router fissa l'indirizzo IP del commutatore (riserva DHCP), come per il Mac.
+     Nome in rete: antenna-switch  (pagina web: http://antenna-switch.local)
+
+MACLOGGERDX (per il modo AUTO)
+  1. MacLoggerDX > Preferences > Station: spunta la casella "N1MM UDP".
+     MacLoggerDX trasmette la frequenza della radio sulla porta UDP 12060 ogni 5 secondi.
+  2. Se la pagina ANT mostra "no frequency", MacLoggerDX trasmette solo sul Mac stesso.
+     Nel Terminale controlla:
+        defaults read com.dogparksoftware.MacLoggerDX broadcast_ip_address
+     e impostalo sull'indirizzo broadcast della rete di casa (cosi' arriva sia al Mac sia al commutatore):
+        defaults write com.dogparksoftware.MacLoggerDX broadcast_ip_address "192.168.1.255"
+     Poi chiudi e riapri MacLoggerDX.
+  Vale per la radio collegata in MacLoggerDX (FTDX101MP o IC-7300): il commutatore segue quella.
+  La frequenza arriva ogni ~5 s: dopo un cambio banda l'antenna cambia entro qualche secondo.
+
+PAGINA ANT SUL PANNELLO (Radio Station Control)
+  Nuovo pulsante ANT nella barra in alto.
+  - 5 tessere: tocco = scegli antenna (passa in MANUAL); tenuta 1,5 s = cambia nome
+  - AUTO / MANUAL
+  - frequenza e banda ricevute da MacLoggerDX
+  - tabella bande 160M..6M: tocco su una banda = - -> 1 -> 2 -> 3 -> 4 -> 5
+    ("-" = in quella banda il commutatore non cambia antenna)
+  - SETUP: indirizzo IP del commutatore e nomi delle antenne
+  Nomi, tabella e antenna attiva sono salvati nel commutatore: pannello e pagina web
+  mostrano sempre la stessa cosa.
+
+SICUREZZA IN TRASMISSIONE
+  Il commutatore non commuta mai mentre si trasmette: il comando resta in attesa
+  ("On air: ANTENNA x after TX") e parte a fine trasmissione. Sa che si trasmette da:
+   - filo TX su GPIO 37 (se collegato) - il piu' sicuro
+   - pannello: amplificatore TAURUS in ON AIR (TAURUS > MORE > MONITOR deve essere ON)
+   - MacLoggerDX (IsTransmitting, solo ogni ~5 s)
+  Senza il filo TX non fidarti al 100%: non cambiare antenna mentre trasmetti con l'amplificatore.
+
+AGGIORNARE VIA WIFI
+  pio run -e wifi -t upload --upload-port <indirizzo IP del commutatore>
+  (password OTA_PASS in main.cpp, uguale a --auth in platformio.ini)
+
+COMANDI HTTP (per altri programmi)
+  /api/status                    stato in JSON
+  /api/select?ant=3              antenna 3 (passa in MANUAL)
+  /api/mode?auto=1               AUTO (0 = MANUAL)
+  /api/map?band=5&ant=1          banda 20M (indice 5) -> antenna 1
+  /api/name?n=1&v=YAGI           nome antenna 1
+  /api/freq?hz=14205000          frequenza da un altro programma (alternativa a MacLoggerDX)
+  /api/tx?on=1                   in trasmissione (vale 2,5 s, va ripetuto)
+  Indici bande: 0=160M 1=80M 2=60M 3=40M 4=30M 5=20M 6=17M 7=15M 8=12M 9=10M 10=6M

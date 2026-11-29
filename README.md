@@ -7,6 +7,7 @@ A 7" touchscreen station control panel for the ham shack, built on a **Waveshare
 - **SPE Expert 1.5K-FA "Taurus"** linear amplifier monitor and remote control
 - Analog-style **SWR / power meter**
 - **UTC / local clock** synced via NTP
+- **5-output antenna switch** with automatic band selection from MacLoggerDX
 
 QTH: Cupello, Italy – locator **JN72ib**.
 
@@ -48,6 +49,11 @@ Bar-graph meters for output power, PA current and SWR, plus input, antenna, band
 Classic analog-style SWR and wattmeter needles driven by the amplifier data, with peak hold and quick STANDBY/OPERATE, ANT, power level and input buttons.
 
 ![Meter page](docs/images/meter.jpg)
+
+### ANT – antenna switch
+Controls the 5-output antenna switch (separate project `Antenna_Switch_IU6CWS`) (LilyGO TTGO T-Display ESP32 + relays) over WiFi:
+tap an antenna to select it, hold it 1.5 s to rename it (YAGI, QUAD, VERTICAL…), AUTO / MANUAL, and a band → antenna table (160M–6M).
+In AUTO the switch follows the radio frequency broadcast by MacLoggerDX (N1MM UDP). While the amplifier is ON AIR the panel tells the switch, which holds any change until TX ends.
 
 ---
 
