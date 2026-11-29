@@ -88,14 +88,23 @@ NOTE
 
 LUMINOSITA' DEL DISPLAY (pagina METER > SETUP)
 ----------------------------------------------
-La scheda Waveshare ESP32-S3-Touch-LCD-7 di serie accende la retroilluminazione
-solo ON/OFF (uscita EXIO2 del CH422G): la luminosita' non si puo' regolare.
-Per regolarla serve una piccola modifica indicata da Waveshare: portare il segnale
-di comando della retroilluminazione (vedi schema della scheda, zona della resistenza
-R45) su GPIO6. Il firmware manda gia' su GPIO6 un PWM a 20 kHz con il valore scelto
-in SETUP (5-100 %, salvato e valido per tutte le pagine).
-Senza la modifica il controllo non ha effetto e lo schermo resta al 100 %.
-Prima di saldare controlla lo schema Waveshare della tua versione della scheda.
+La scheda di serie accende la retroilluminazione solo ON/OFF: il chip U3 (AP3032)
+ha il piedino EN comandato da EXIO2 del CH422G attraverso R114 (100 ohm).
+Il firmware manda gia' su GPIO6 un PWM a 20 kHz con il valore scelto in SETUP
+(5-100 %, salvato, vale per tutte le pagine). Per farlo arrivare all'AP3032
+(scheda Rev1.2, vedi docs/images/modifica_luminosita.jpg):
+
+ 1. Carica PRIMA il firmware nuovo (dopo la modifica il CH422G non accende piu'
+    lo schermo: lo fa solo GPIO6).
+ 2. Togli R114 (100 ohm, sotto il chip CH422G U10). Controllo col tester:
+    un lato di R114 deve dare 0 ohm verso il pad tondo P1.
+    Senza togliere R114 il CH422G e GPIO6 si "scontrano" sullo stesso filo.
+ 3. Collega con un filo il pad tondo P1 (BL_EN, vicino all'angolo in basso a
+    destra del modulo ESP32) al piedino AD del connettore "Sensor AD" (= GPIO6).
+    Comodo: un cavetto PH2.0 a 3 poli nel connettore, filo AD saldato su P1.
+    Controllo col tester: AD deve dare 0 ohm verso il piedino 6 del modulo ESP32.
+
+Per tornare come prima: togli il filo e rimetti R114 (o un ponticello).
 
 Pagina METER: il pulsante PEP / AVG cambia la lettura dello strumento WATTS
 (PEP = valore piu' alto dell'ultimo secondo e mezzo, AVG = media dello stesso tempo).

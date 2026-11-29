@@ -98,7 +98,7 @@ static void lcdClip(int x, int y, int w, int h) {
 }
 
 // Luminosita': la scheda accende la retroilluminazione solo ON/OFF (EXIO2 del CH422G).
-// Per regolarla serve la modifica indicata da Waveshare: il segnale della retroilluminazione collegato a GPIO6.
+// Per regolarla (scheda Rev1.2): togliere R114 (EXIO2 -> EN dell'AP3032) e collegare il pad P1 (BL_EN) al piedino AD (GPIO6).
 // Qui GPIO6 da' un PWM a 20 kHz; senza la modifica il pin non e' collegato e non succede nulla.
 static const int BL_PIN = 6, BL_FREQ = 20000, BL_BITS = 8;
 static void blInit() {
@@ -2438,8 +2438,8 @@ static void brightnessScreen() {
       lcd.setFont(&fonts::Font2);
       lcd.setTextDatum(textdatum_t::top_left);
       lcd.setTextColor(C_DIM);
-      lcd.drawString("Needs the board change suggested by Waveshare:", 24, 404);
-      lcd.drawString("backlight signal wired to GPIO6 (see LEGGIMI).", 24, 424);
+      lcd.drawString("Needs a board change: R114 removed and pad P1", 24, 404);
+      lcd.drawString("wired to Sensor AD (GPIO6) - see LEGGIMI.", 24, 424);
       lcd.drawString("Without it the backlight stays at 100 %.", 24, 444);
     }
     // valore e barra

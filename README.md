@@ -47,7 +47,11 @@ Bar-graph meters for output power, PA current and SWR, plus input, antenna, band
 
 ### METER
 Classic analog-style SWR and wattmeter needles driven by the amplifier data, with peak hold and quick STANDBY/OPERATE, ANT, power level and input buttons.
-Orange backlit vintage-style dials with a red needle, SWR scale green 1–2 / yellow 2–3 / red above 3, and a blue peak mark. The **PEP / AVG** button switches the wattmeter between peak and average power (last 1.5 s). **SETUP** sets the display brightness for all pages (needs the backlight signal wired to GPIO6, a small board change suggested by Waveshare; the stock board only switches the backlight on/off).
+Orange backlit vintage-style dials with a red needle, SWR scale green 1–2 / yellow 2–3 / red above 3, and a blue peak mark. The **PEP / AVG** button switches the wattmeter between peak and average power (last 1.5 s). **SETUP** sets the display brightness for all pages (5–100 %, saved in flash).
+
+> **Brightness needs a small board change** (tested on Rev1.2). The stock board only switches the backlight on/off: the EN pin of the AP3032 backlight driver (U3) is driven by CH422G EXIO2 through R114 (100 Ω). The firmware outputs a 20 kHz PWM on GPIO6. Flash the firmware first, then remove **R114** and wire the round pad **P1** (BL_EN) to the **AD** pin of the *Sensor AD* connector (GPIO6). Check with a meter: one side of R114 reads 0 Ω to P1, and AD reads 0 Ω to pin 6 of the ESP32 module.
+>
+> ![Backlight mod](docs/images/modifica_luminosita.jpg)
 
 ![Meter page](docs/images/meter.jpg)
 
