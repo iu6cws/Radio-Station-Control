@@ -70,6 +70,7 @@ DEFAULTS = {
     "ampmon": True,               # amplificatore sorvegliato da tutte le pagine
     "notify": True,               # notifica di macOS per un nuovo DXCC
     "pwravg": False,              # strumento WATTS: False = PEP, True = AVG
+    "bright": 100,                # luminosita' della finestra in % (pagina METER > SETUP)
 }
 cfg_lock = threading.Lock()
 cfg = dict(DEFAULTS)

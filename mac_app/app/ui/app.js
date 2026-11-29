@@ -600,6 +600,7 @@ function drawMeters() {
   ctx.font = F(28, true);
   text('TAURUS', 24 + ctx.measureText('METER').width + 14, 27, F(20, true), C.dim);
   button(292, 4, 66, 40, cfg.pwravg ? 'AVG' : 'PEP', { id: 'pep', color: '#143c8c', onClick: () => setCfg({ pwravg: !cfg.pwravg }) });
+  button(364, 4, 66, 40, 'SETUP', { id: 'mset', color: C.btnb, onClick: brightDialog });
   drawNav();
   peakUpdate();
   const ok = ampFresh(), st = ok ? S.amp.st : null, tx = ok && st.tx;
@@ -783,6 +784,21 @@ function setupDialog() {
     mapKey = ''; tgt = null;
   });
 }
+// SETUP della pagina METER: luminosita' della finestra (tutte le pagine), come sul display
+function applyBright(v) { cv.style.filter = v >= 100 ? '' : 'brightness(' + v / 100 + ')'; }
+function brightDialog() {
+  const old = cfg.bright || 100;
+  let v = old;
+  openModal('<h2>SETUP</h2><label>Window brightness - all pages</label>' +
+    '<div style="display:flex;align-items:center;gap:14px;margin-top:8px"><input type="range" id="bR" min="20" max="100" step="5" value="' + v + '" style="flex:1;accent-color:#ffb428">' +
+    '<b id="bV" style="width:64px;text-align:right;font-size:20px;color:#50d2ff">' + v + ' %</b></div>' +
+    '<div class="grid" style="grid-template-columns:repeat(5,1fr);margin-top:14px">' + [25, 50, 75, 90, 100].map(p => '<div class="band" data-p="' + p + '">' + p + ' %</div>').join('') + '</div>' +
+    '<small>Only this window. The display has its own brightness in its METER > SETUP.</small>', async () => { await setCfg({ bright: v }); applyBright(v); });
+  const set = x => { v = x; document.getElementById('bR').value = x; document.getElementById('bV').textContent = x + ' %'; applyBright(x); };
+  document.getElementById('bR').oninput = e => set(+e.target.value);
+  mbox.querySelector('.grid').onclick = e => { const p = e.target.dataset.p; if (p) set(+p); };
+  document.getElementById('mCancel').addEventListener('click', () => applyBright(old));
+}
 function alertBox(s) { const e = document.createElement('small'); e.style.color = '#ff6060'; e.textContent = s; mbox.insertBefore(e, mbox.querySelector('.row')); }
 function bandsDialog() {
   let m = cfg.bands;
@@ -844,6 +860,7 @@ async function poll() {
   try {
     const r = await fetch('/api/state?page=' + page, { cache: 'no-store' });
     S = await r.json(); cfg = S.cfg;
+    if (!modalOpen) applyBright(cfg.bright || 100);
   } catch (e) { S = null; }
   polling = false;
 }

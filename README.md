@@ -77,6 +77,7 @@ It talks to the same bridges as the display, so the display and the app can be u
 - Mouse instead of finger: CCW / CW, HOME (3 s), OFF (1 s) and the antenna tiles (1.5 s to rename) are press-and-hold, as on the display. SETUP, DEGREES, BANDS and antenna names open a dialog with keyboard input.
 - Shortcuts: <kbd>Cmd</kbd>+<kbd>1</kbd>…<kbd>6</kbd> pages, <kbd>Space</kbd> stops the rotator.
 - A macOS notification is shown for every NEW DXCC (can be turned off in SETUP).
+- METER page as on the display: "METER TAURUS" header, **PEP / AVG** button and **SETUP** for the window brightness (all pages).
 - Settings: `~/Library/Application Support/Radio Station Control/config.json`, log: `~/Library/Logs/RadioStationControl.log`.
 - `mac_app/app/rsc_app.py` is a small local server (Python standard library only) that polls the bridges and the antenna switch; the UI (`mac_app/app/ui`) draws the 800×480 screens on a canvas.
 
