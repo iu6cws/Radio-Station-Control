@@ -1,5 +1,7 @@
 # Radio Station Control Panel – IU6CWS
 
+▶️ **Video:** [Radio Station Control on YouTube](https://youtu.be/Jx-niZP49TU)
+
 A 7" touchscreen station control panel for the ham shack, built on a **Waveshare ESP32-S3-Touch-LCD-7** (800×480) in a 3D-printed case. It talks over WiFi to three small Python bridges running on a Mac, and puts everything I need while operating on one screen:
 
 - **Antenna rotator** control (Yaesu G-1000DXC with GS-232 controller) on an azimuthal map centred on my QTH
