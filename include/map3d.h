@@ -448,22 +448,22 @@ inline void target(Canvas &cv, int cx, int cy, int R, float az, bool havePt, flo
   for (float s = 16; s < R - 4; s += 13) {
     float e = s + 7 > R - 4 ? R - 4 : s + 7;
     line(cv, cx + ux * s + 1, cy + uy * s + 1.5f, cx + ux * e + 1, cy + uy * e + 1.5f, 2.2f, 0, 0, 0, 0.35f);
-    line(cv, cx + ux * s, cy + uy * s, cx + ux * e, cy + uy * e, 2.0f, 255, 186, 50, 0.95f);
+    line(cv, cx + ux * s, cy + uy * s, cx + ux * e, cy + uy * e, 2.0f, 255, 140, 10, 0.95f);
   }
   if (havePt) {
     ring(cv, px + 1, py + 1.5f, 7, 2.0f, 0, 0, 0, 0.35f);
-    ring(cv, px, py, 7, 1.8f, 255, 186, 50, 1);
-    disc(cv, px, py, 1.8f, 255, 220, 120, 1);
-    line(cv, px - 11, py, px - 4, py, 1.4f, 255, 186, 50, 1);
-    line(cv, px + 4, py, px + 11, py, 1.4f, 255, 186, 50, 1);
-    line(cv, px, py - 11, px, py - 4, 1.4f, 255, 186, 50, 1);
-    line(cv, px, py + 4, px, py + 11, 1.4f, 255, 186, 50, 1);
+    ring(cv, px, py, 7, 1.8f, 255, 140, 10, 1);
+    disc(cv, px, py, 1.8f, 255, 200, 120, 1);
+    line(cv, px - 11, py, px - 4, py, 1.4f, 255, 140, 10, 1);
+    line(cv, px + 4, py, px + 11, py, 1.4f, 255, 140, 10, 1);
+    line(cv, px, py - 11, px, py - 4, 1.4f, 255, 140, 10, 1);
+    line(cv, px, py + 4, px, py + 11, 1.4f, 255, 140, 10, 1);
   }
   float ax, ay, bx, by, ex, ey;
   pol(cx, cy, az, R - 2, ax, ay);
   pol(cx, cy, az - 2.2f, R + BEZ + 0.5f, bx, by);
   pol(cx, cy, az + 2.2f, R + BEZ + 0.5f, ex, ey);
-  tri(cv, ax, ay, bx, by, ex, ey, 255, 186, 50, 1);
+  tri(cv, ax, ay, bx, by, ex, ey, 255, 140, 10, 1);
 }
 
 inline void targetBox(int cx, int cy, int R, float az, bool havePt, float px, float py, int &x0, int &y0, int &x1, int &y1) {

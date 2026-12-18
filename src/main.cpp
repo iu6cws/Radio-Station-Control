@@ -471,7 +471,7 @@ static void renderMap() {
     int x, y; proj(DXCC[i].lat / 100.0, DXCC[i].lon / 100.0, x, y);
     dxX[i] = x; dxY[i] = y;
     if (DXCC[i].label) {
-      m3d::dot(cvMap, x + 0.5f, y + 0.5f, 2.2f, 255, 180, 40);
+      m3d::dot(cvMap, x + 0.5f, y + 0.5f, 2.2f, 255, 135, 0);
       mapSpr.setTextColor(lcd.color565(0, 0, 0));
       mapSpr.drawString(DXCC[i].pfx, x + 6, y + 1);
       mapSpr.setTextColor(C_AMBER);
@@ -557,7 +557,7 @@ static void mapCompose(Box r) {
     bool nw = d.st == 'N';
     uint16_t c = nw ? lcd.color565(110, 255, 150) : C_AMBER;
     if (nw) m3d::dot(cvFrame, d.x + 0.5f, d.y + 0.5f, 4, 110, 255, 150);
-    else m3d::dot(cvFrame, d.x + 0.5f, d.y + 0.5f, 4, 255, 180, 40);
+    else m3d::dot(cvFrame, d.x + 0.5f, d.y + 0.5f, 4, 255, 135, 0);
     if (nw) {
       frame.setTextColor(lcd.color565(0, 0, 0)); frame.drawString(d.call, d.x + 10, d.y + 1);
       frame.setTextColor(c); frame.drawString(d.call, d.x + 9, d.y);
@@ -2970,7 +2970,7 @@ void setup() {
   C_GRID = lcd.color565(48, 66, 92);
   C_TXT = lcd.color565(235, 238, 245);
   C_DIM = lcd.color565(140, 150, 170);
-  C_AMBER = lcd.color565(255, 180, 40);
+  C_AMBER = lcd.color565(255, 135, 0);   // sul pannello 255,180,40 sembrava giallo-verde: piu' rosso, meno verde
   C_RED = lcd.color565(200, 50, 50);
   C_GREEN = lcd.color565(40, 150, 80);
   C_BEAM = lcd.color565(80, 210, 255);
