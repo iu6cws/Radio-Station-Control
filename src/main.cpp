@@ -23,6 +23,8 @@
 
 #include "map_data.h"
 #include "dxcc_data.h"
+#include "map3d.h"     // grafica 3D della mappa (globo, rilievo, lancetta)
+#include "ui3d.h"      // pulsanti 3D, campi incassati, disegni delle antenne
 
 // ------------------------------------------------------------------ display
 class LGFX : public lgfx::LGFX_Device {
@@ -134,8 +136,11 @@ static const int INFO_Y = 112, INFO_H = 174;                    // zona informaz
 static const int OA_X = 388, OA_Y = 436, OA_W = 88, OA_H = 40;  // indicatore ON AIR dell'amplificatore (angolo mappa)
 // barra di navigazione: stessi pulsanti nella stessa posizione su tutte le pagine (in alto a destra)
 // Con il sesto pulsante (ANT) la barra parte da x = 438: sulla pagina mappa quell'angolo e' fuori dal cerchio.
-static const int NAV_N = 6, NAV_Y = 4, NAV_H = 40;
-static const int NAV_X[NAV_N] = {438, 492, 560, 602, 682, 750}, NAV_W[NAV_N] = {50, 64, 38, 76, 64, 44};
+// Le larghezze seguono le scritte (FreeSansBold9pt7b: MAP 41, CLOCK 64, DX 25, TAURUS 76, METER 65, ANT 39) + margine:
+// prima "TAURUS" e "METER" erano piu' larghe dei loro pulsanti. La barra va da x = 396 a 796.
+static const int NAV_N = 6, NAV_Y = 4, NAV_H = 42;
+static const int NAV_X[NAV_N] = {396, 452, 531, 574, 665, 745}, NAV_W[NAV_N] = {53, 76, 40, 88, 77, 51};
+static const int NAV_X0 = 396;   // le intestazioni delle pagine devono finire prima di qui
 static const char *NAV_L[NAV_N] = {"MAP", "CLOCK", "DX", "TAURUS", "METER", "ANT"};
 static const double EARTH_KM = 6371.0;
 
@@ -357,6 +362,13 @@ static void goAz(float phys) {
 }
 
 // ------------------------------------------------------------------ disegno
+// scritta su un pulsante, con una leggera ombra sotto (solo per le scritte chiare)
+static void btnText(const String &t, int x, int y, uint16_t col, bool shadow = true) {
+  if (shadow) { lcd.setTextColor(lcd.color565(0, 0, 0)); lcd.drawString(t, x + 1, y + 1); }
+  lcd.setTextColor(col);
+  lcd.drawString(t, x, y);
+}
+
 // posizione del pulsante di navigazione i: sulla pagina MAP sono piu' grandi, su 2 file di 3 nel pannello di destra;
 // sulle altre pagine restano nella barra piccola in alto a destra
 static void navBox(int i, int &x, int &y, int &w, int &h) {
@@ -369,12 +381,10 @@ static void drawNav() {
   for (int i = 0; i < NAV_N; i++) {
     bool cur = page == i;
     int x, y, w, h; navBox(i, x, y, w, h);
-    lcd.fillRoundRect(x, y, w, h, 8, cur ? C_AMBER : C_BTN);
-    lcd.drawRoundRect(x, y, w, h, 8, C_GRID);
+    ui3d::button(lcd, x, y, w, h, 8, cur ? C_AMBER : C_BTN, page == 0 ? C_PANEL : C_BG);
     lcd.setFont(page == 0 ? &fonts::FreeSansBold12pt7b : &fonts::FreeSansBold9pt7b);
     lcd.setTextDatum(textdatum_t::middle_center);
-    lcd.setTextColor(cur ? C_BG : C_TXT);
-    lcd.drawString(NAV_L[i], x + w / 2, y + h / 2);
+    btnText(NAV_L[i], x + w / 2, ui3d::btnCY(y, h, false), cur ? C_BG : C_TXT, !cur);
   }
 }
 static int navHit(int px, int py) {
@@ -401,90 +411,84 @@ static bool sunPos(double &lat, double &lon) {
   return true;
 }
 
-// Zona notte sulla mappa: a blocchi di 3x3 pixel si calcola se il sole e' sotto l'orizzonte.
-// Fascia piu' chiara = crepuscolo (la "grey line").
-static void nightShade(double sLat, double sLon) {
+// Zona notte: prodotto scalare della direzione del sole con il centro della mappa e con le direzioni nord ed est.
+// Il globo (map3d.h) lo usa per scurire, pixel per pixel e con passaggio morbido, la parte al buio ("grey line").
+static void sunVec(double sLat, double sLon, float v[3]) {
   double la = myLat * DEG_TO_RAD, lo = myLon * DEG_TO_RAD, sa = sLat * DEG_TO_RAD, so = sLon * DEG_TO_RAD;
   double S[3] = {cos(sa) * cos(so), cos(sa) * sin(so), sin(sa)};
-  // prodotto scalare del sole con: centro della mappa, direzione nord, direzione est
-  float cs = (float)(cos(la) * cos(lo) * S[0] + cos(la) * sin(lo) * S[1] + sin(la) * S[2]);
-  float ns = (float)(-sin(la) * cos(lo) * S[0] - sin(la) * sin(lo) * S[1] + cos(la) * S[2]);
-  float es = (float)(-sin(lo) * S[0] + cos(lo) * S[1]);
-  uint16_t cNight = lcd.color565(4, 10, 22), cDusk = lcd.color565(7, 20, 40);
-  const int ST = 3;
-  for (int y = MAP_CY - MAP_R; y < MAP_CY + MAP_R; y += ST) {
-    for (int x = MAP_CX - MAP_R; x < MAP_CX + MAP_R; x += ST) {
-      float dx = x + 1 - MAP_CX, dy = y + 1 - MAP_CY;
-      float r = sqrtf(dx * dx + dy * dy);
-      if (r > MAP_R - 3) continue;
-      float c = r / MAP_R * (float)M_PI;
-      float d = cosf(c) * cs;
-      if (r > 0) d += sinf(c) * ((-dy / r) * ns + (dx / r) * es);
-      if (d < -0.1f) mapSpr.fillRect(x, y, ST, ST, cNight);
-      else if (d < 0) mapSpr.fillRect(x, y, ST, ST, cDusk);
-    }
-  }
+  v[0] = (float)(cos(la) * cos(lo) * S[0] + cos(la) * sin(lo) * S[1] + sin(la) * S[2]);
+  v[1] = (float)(-sin(la) * cos(lo) * S[0] - sin(la) * sin(lo) * S[1] + cos(la) * S[2]);
+  v[2] = (float)(-sin(lo) * S[0] + cos(lo) * S[1]);
+}
+
+// Tele per map3d: scrive direttamente nel buffer degli sprite (l'ordine dei byte si scopre all'avvio)
+static m3d::Canvas cvMap, cvFrame;
+static const bool MAP_BEAM_FAN = true;   // fascio d'antenna traslucido attorno alla lancetta (false = solo lancetta)
+static double maskLat = 999, maskLon = 999;   // centro per cui e' stata calcolata la maschera dei continenti
+static void *psAlloc(size_t n) { void *p = ps_malloc(n); return p ? p : malloc(n); }
+static void map3dInit() {
+  mapSpr.drawPixel(0, 0, lcd.color565(255, 0, 0));
+  uint16_t v = ((uint16_t *)mapSpr.getBuffer())[0];
+  bool sw = v != 0xF800;
+  for (auto *c : {&cvMap, &cvFrame}) { c->w = PX; c->h = 480; c->sw = sw; c->clipAll(); }
+  cvMap.p = (uint16_t *)mapSpr.getBuffer();
+  cvFrame.p = (uint16_t *)frame.getBuffer();
+  m3d::buildLandRaster(MAP_PTS, MAP_SEG, MAP_NSEG, psAlloc);
 }
 
 static uint32_t mapSunT = 0;   // quando la mappa e' stata disegnata con la zona notte (0 = mai)
 
 static void renderMap() {
-  mapSpr.fillScreen(C_BG);
-  mapSpr.fillCircle(MAP_CX, MAP_CY, MAP_R, C_OCEAN);
+  // continenti proiettati: si ricalcolano solo se e' cambiato il locatore
+  if (myLat != maskLat || myLon != maskLon) {
+    m3d::buildProjMask(PX, 480, MAP_CX, MAP_CY, MAP_R, myLat, myLon, psAlloc);
+    maskLat = myLat; maskLon = myLon;
+  }
   double sLat, sLon;
-  if (sunPos(sLat, sLon)) { nightShade(sLat, sLon); mapSunT = millis() ? millis() : 1; }
-  for (int km = 5000; km < 20000; km += 5000) mapSpr.drawCircle(MAP_CX, MAP_CY, (int)(MAP_R * km / 20015.0), C_GRID);
-  for (int a = 0; a < 360; a += 30) {
-    int x, y; polar(a, MAP_R, x, y);
-    mapSpr.drawLine(MAP_CX, MAP_CY, x, y, C_GRID);
-  }
-  // coste
-  for (int s = 0; s < MAP_NSEG; s++) {
-    int px = 0, py = 0; bool have = false;
-    for (int i = MAP_SEG[s]; i < MAP_SEG[s + 1]; i++) {
-      int x, y;
-      proj(MAP_PTS[i][0] / 100.0, MAP_PTS[i][1] / 100.0, x, y);
-      if (have && abs(x - px) + abs(y - py) < 70) mapSpr.drawLine(px, py, x, y, C_LAND);
-      px = x; py = y; have = true;
-    }
-  }
-  // graduazione sul bordo
+  float sv[3];
+  bool sun = sunPos(sLat, sLon);
+  if (sun) { sunVec(sLat, sLon, sv); mapSunT = millis() ? millis() : 1; }
+  cvMap.clipAll();
+  m3d::renderGlobe(cvMap, MAP_CX, MAP_CY, MAP_R, sun ? sv : nullptr, 14, 18, 26);
+  m3d::dial(cvMap, MAP_CX, MAP_CY, MAP_R);
+  // numeri dei gradi, con ombra
   mapSpr.setFont(&fonts::Font0);
   mapSpr.setTextDatum(textdatum_t::middle_center);
-  for (int a = 0; a < 360; a += 10) {
-    int x1, y1, x2, y2;
-    polar(a, MAP_R, x1, y1);
-    polar(a, MAP_R - (a % 30 ? 5 : 10), x2, y2);
-    mapSpr.drawLine(x1, y1, x2, y2, C_TXT);
-    if (a % 30 == 0) {
-      int x, y; polar(a, MAP_R - 18, x, y);
-      mapSpr.setTextColor(C_TXT);
-      const char *nm = a == 0 ? "N" : a == 90 ? "E" : a == 180 ? "S" : a == 270 ? "W" : nullptr;
-      mapSpr.drawString(nm ? nm : String(a).c_str(), x, y);
-    }
+  for (int a = 0; a < 360; a += 30) {
+    int x, y; polar(a, MAP_R - 22, x, y);
+    const char *nm = a == 0 ? "N" : a == 90 ? "E" : a == 180 ? "S" : a == 270 ? "W" : nullptr;
+    String t = nm ? String(nm) : String(a);
+    if (nm) mapSpr.setFont(&fonts::FreeSansBold9pt7b);
+    mapSpr.setTextColor(lcd.color565(0, 0, 0));
+    mapSpr.drawString(t, x + 1, y + 1);
+    mapSpr.setTextColor(nm ? C_TXT : lcd.color565(190, 210, 235));
+    mapSpr.drawString(t, x, y);
+    mapSpr.setFont(&fonts::Font0);
   }
-  mapSpr.drawCircle(MAP_CX, MAP_CY, MAP_R, C_TXT);
   // paesi
   mapSpr.setTextDatum(textdatum_t::middle_left);
   for (int i = 0; i < DXCC_N; i++) {
     int x, y; proj(DXCC[i].lat / 100.0, DXCC[i].lon / 100.0, x, y);
     dxX[i] = x; dxY[i] = y;
     if (DXCC[i].label) {
-      mapSpr.fillCircle(x, y, 2, C_AMBER);
+      m3d::dot(cvMap, x + 0.5f, y + 0.5f, 2.2f, 255, 180, 40);
+      mapSpr.setTextColor(lcd.color565(0, 0, 0));
+      mapSpr.drawString(DXCC[i].pfx, x + 6, y + 1);
       mapSpr.setTextColor(C_AMBER);
-      mapSpr.drawString(DXCC[i].pfx, x + 4, y);
+      mapSpr.drawString(DXCC[i].pfx, x + 5, y);
     }
   }
   // io (la mia posizione)
-  mapSpr.fillCircle(MAP_CX, MAP_CY, 4, C_RED);
+  m3d::dot(cvMap, MAP_CX, MAP_CY, 4, 220, 40, 50);
   mapSpr.setFont(&fonts::FreeSansBold9pt7b);
   mapSpr.setTextDatum(textdatum_t::top_left);
+  mapSpr.setTextColor(lcd.color565(0, 0, 0));
+  mapSpr.drawString(fmtLoc(cfgLoc), 7, 5);
   mapSpr.setTextColor(C_TXT);
   mapSpr.drawString(fmtLoc(cfgLoc), 6, 4);
   // pulsante velocita' rotore
   mapSpr.setTextDatum(textdatum_t::middle_center);
-  mapSpr.fillRoundRect(CS_X, CS_Y, CS_W, CS_H, 8, C_BTN);
-  mapSpr.drawRoundRect(CS_X, CS_Y, CS_W, CS_H, 8, C_GRID);
+  ui3d::button(mapSpr, CS_X, CS_Y, CS_W, CS_H, 8, C_BTN, C_BG);
   mapSpr.drawString(cfgSpeed ? "SPEED " + String(cfgSpeed) : String("SPEED --"), CS_X + CS_W / 2, CS_Y + CS_H / 2);
 }
 
@@ -510,20 +514,15 @@ static void boxUnion(Box &b, const Box &o) {
 static Box overlayBox() {
   float curAz = dispAz;
   Box b = {0, 0, -1, -1};
+  int x0, y0, x1, y1;
   if (!isnan(tgtBear)) {
-    int x, y; polar(tgtBear, MAP_R, x, y);
-    boxAdd(b, MAP_CX, MAP_CY); boxAdd(b, x, y);
-    if (tgtX >= 0 && !tgtLP) { boxAdd(b, tgtX - 8, tgtY - 8); boxAdd(b, tgtX + 8, tgtY + 8); }
+    m3d::targetBox(MAP_CX, MAP_CY, MAP_R, tgtBear, tgtX >= 0 && !tgtLP, tgtX, tgtY, x0, y0, x1, y1);
+    boxAdd(b, x0, y0); boxAdd(b, x1, y1);
   }
   if (!isnan(curAz)) {
-    float a = fmodf(curAz, 360);
-    int x, y;
-    boxAdd(b, MAP_CX, MAP_CY);
-    polar(a, MAP_R, x, y); boxAdd(b, x, y);
-    polar(a - 12, MAP_R - 22, x, y); boxAdd(b, x, y);
-    polar(a + 12, MAP_R - 22, x, y); boxAdd(b, x, y);
+    m3d::needleBox(MAP_CX, MAP_CY, MAP_R, fmodf(curAz, 360), x0, y0, x1, y1);
+    boxAdd(b, x0, y0); boxAdd(b, x1, y1);
   }
-  if (b.x1 >= b.x0) { b.x0 -= 5; b.y0 -= 5; b.x1 += 5; b.y1 += 5; }
   return b;
 }
 
@@ -533,7 +532,7 @@ static const int MD_MAX = 30;
 static MapDot mdot[MD_MAX];
 static int mdotN = 0;
 static Box dotBox(const MapDot &d) {
-  Box b = {d.x - 7, d.y - 7, d.x + 7, d.y + 7};
+  Box b = {d.x - 9, d.y - 9, d.x + 9, d.y + 9};
   if (d.st == 'N') b.x1 += 6 + 6 * (int)strlen(d.call);
   return b;
 }
@@ -552,27 +551,20 @@ static void mapCompose(Box r) {
   mapSpr.pushSprite(&frame, 0, 0);
   frame.setFont(&fonts::Font0);
   frame.setTextDatum(textdatum_t::middle_left);
+  cvFrame.clip(r.x0, r.y0, r.x1, r.y1);
   for (int i = 0; i < mdotN; i++) {
     const MapDot &d = mdot[i];
-    uint16_t c = d.st == 'N' ? lcd.color565(110, 255, 150) : C_AMBER;
-    frame.fillCircle(d.x, d.y, 4, c);
-    frame.drawCircle(d.x, d.y, 5, C_BG);
-    if (d.st == 'N') { frame.setTextColor(c, C_BG); frame.drawString(d.call, d.x + 9, d.y); }
+    bool nw = d.st == 'N';
+    uint16_t c = nw ? lcd.color565(110, 255, 150) : C_AMBER;
+    if (nw) m3d::dot(cvFrame, d.x + 0.5f, d.y + 0.5f, 4, 110, 255, 150);
+    else m3d::dot(cvFrame, d.x + 0.5f, d.y + 0.5f, 4, 255, 180, 40);
+    if (nw) {
+      frame.setTextColor(lcd.color565(0, 0, 0)); frame.drawString(d.call, d.x + 10, d.y + 1);
+      frame.setTextColor(c); frame.drawString(d.call, d.x + 9, d.y);
+    }
   }
-  if (!isnan(tgtBear)) {
-    int x, y; polar(tgtBear, MAP_R, x, y);
-    frame.drawWideLine(MAP_CX, MAP_CY, x, y, 1.2f, C_AMBER);
-    if (tgtX >= 0 && !tgtLP) frame.drawCircle(tgtX, tgtY, 6, C_AMBER);
-  }
-  if (!isnan(curAz)) {
-    float b = fmodf(curAz, 360);
-    int x, y, xl, yl, xr, yr;
-    polar(b, MAP_R, x, y);
-    polar(b - 12, MAP_R - 22, xl, yl);
-    polar(b + 12, MAP_R - 22, xr, yr);
-    frame.drawWideLine(MAP_CX, MAP_CY, x, y, 2.5f, C_BEAM);
-    frame.fillTriangle(x, y, xl, yl, xr, yr, C_BEAM);
-  }
+  if (!isnan(tgtBear)) m3d::target(cvFrame, MAP_CX, MAP_CY, MAP_R, tgtBear, tgtX >= 0 && !tgtLP, tgtX + 0.5f, tgtY + 0.5f);
+  if (!isnan(curAz)) m3d::needle(cvFrame, MAP_CX, MAP_CY, MAP_R, fmodf(curAz, 360), MAP_BEAM_FAN);
   frame.clearClipRect();
   lcdClip(r.x0, r.y0, w, h);
   frame.pushSprite(&lcd, 0, 0);
@@ -604,7 +596,7 @@ static void drawOnAir() {
   else {
     bool t = sig[0] == 'T';
     clk.fillRect(0, 0, OA_W, OA_H, C_BG);
-    clk.fillRoundRect(0, 0, OA_W, OA_H, 8, t ? C_RED : lcd.color565(20, 100, 50));
+    ui3d::button(clk, 0, 0, OA_W, OA_H, 8, t ? C_RED : lcd.color565(20, 100, 50), C_BG);
     clk.setFont(&fonts::FreeSansBold9pt7b);
     clk.setTextDatum(textdatum_t::middle_center);
     clk.setTextColor(C_TXT);
@@ -727,14 +719,12 @@ static bool homeDone = false;   // la posizione e' gia' stata memorizzata durant
 static void drawButton(int i, bool pressed = false, float prog = -1) {
   Btn &b = btn[i];
   uint16_t bg = pressed ? C_AMBER : *b.col;
-  lcd.fillRoundRect(b.x, b.y, b.w, b.h, 8, bg);
-  lcd.drawRoundRect(b.x, b.y, b.w, b.h, 8, C_GRID);
+  ui3d::button(lcd, b.x, b.y, b.w, b.h, 8, bg, C_PANEL, pressed);
   lcd.setFont(&fonts::FreeSansBold9pt7b);
   lcd.setTextDatum(textdatum_t::middle_center);
-  lcd.setTextColor(pressed ? C_BG : C_TXT);
   String l = String(b.lbl);
   if (i == B_HOME) l = cfgHome < 0 ? String("HOME (hold 3 s)") : "HOME  " + String((int)lround(cfgHome)) + " deg";
-  lcd.drawString(l, b.x + b.w / 2, b.y + b.h / 2 - (prog >= 0 ? 4 : 0));
+  btnText(l, b.x + b.w / 2, ui3d::btnCY(b.y, b.h, pressed) - (prog >= 0 ? 4 : 0), pressed ? C_BG : C_TXT, !pressed);
   // barra di avanzamento mentre si tiene premuto HOME per memorizzare
   if (prog >= 0) lcd.fillRect(b.x + 8, b.y + b.h - 10, (int)((b.w - 16) * (prog > 1 ? 1 : prog)), 5, C_BG);
 }
@@ -765,6 +755,7 @@ static void clkBox(String &last, const String &txt, int x, int y, int w, int h, 
   clk.fillRect(0, 0, w, h, C_BG);
   clk.setFont(font);
   clk.setTextSize(size);
+  if (font == &fonts::FreeSansBold18pt7b && clk.textWidth(txt) > w - 8) clk.setFont(&fonts::FreeSansBold12pt7b);   // scritta lunga
   clk.setTextColor(col);
   clk.setTextDatum(dt);
   int tx = dt == textdatum_t::middle_right ? w - 4 : dt == textdatum_t::middle_left ? 4 : w / 2;
@@ -789,7 +780,8 @@ static void drawClock(bool force = false) {
     lcd.drawString(MY_CALL, 24, 14);
     int w = lcd.textWidth(MY_CALL);
     lcd.setTextColor(C_DIM);
-    lcd.drawString(MY_NAME, 24 + w + 24, 14);
+    if (24 + w + 24 + lcd.textWidth(MY_NAME) > NAV_X0 - 8) { lcd.setFont(&fonts::FreeSansBold18pt7b); lcd.drawString(MY_NAME, 24 + w + 24, 22); }
+    else lcd.drawString(MY_NAME, 24 + w + 24, 14);
     lcd.drawFastHLine(24, 66, 752, C_GRID);
     lcd.drawFastHLine(24, 244, 752, C_GRID);
     lcd.setFont(&fonts::FreeSansBold18pt7b);
@@ -838,8 +830,8 @@ static void drawClock(bool force = false) {
 static const int CX_PORT = 4540;
 static const int CX_MAX = 30;                                   // spot piu' recenti ricevuti dallo script
 static const int CX_ROWS = 8, CX_RY = 82, CX_RH = 44;           // 8 righe da 44 px
-static const int CX_BW = 110, CX_BH = 40, CX_BY = 4;            // pulsante BANDS in alto
-static const int CX_BANDX = 318;   // a sinistra della barra di navigazione
+static const int CX_BW = 106, CX_BH = 42, CX_BY = 4;            // pulsante BANDS in alto
+static const int CX_BANDX = 282;   // a sinistra della barra di navigazione (finisce a 388)
 static const int CX_PVX = 600, CX_NXX = 692, CX_PW = 88, CX_PY = 438, CX_PH = 38;  // pulsanti PREV / NEXT (scorrono l'elenco)
 struct CxSpot { float freq; char call[14]; char name[28]; int az; int km; char st; int8_t b; };
 static CxSpot cxAll[CX_MAX], cxTmp[CX_MAX];   // tutti gli spot ricevuti
@@ -1054,12 +1046,10 @@ static void cxRow(int i) {
 }
 
 static void cxButton(int x, int y, int w, int h, const char *txt) {
-  lcd.fillRoundRect(x, y, w, h, 8, C_BTN);
-  lcd.drawRoundRect(x, y, w, h, 8, C_GRID);
+  ui3d::button(lcd, x, y, w, h, 8, C_BTN, C_BG);
   lcd.setFont(&fonts::FreeSansBold9pt7b);
   lcd.setTextDatum(textdatum_t::middle_center);
-  lcd.setTextColor(C_TXT);
-  lcd.drawString(txt, x + w / 2, y + h / 2);
+  btnText(txt, x + w / 2, ui3d::btnCY(y, h, false), C_TXT);
 }
 
 static void drawCluster(bool force) {
@@ -1347,12 +1337,10 @@ static void tzBtn(int i, bool pressed, float prog = -1) {
   else if (b.key == TZ_LOCK) { l = cfgTxLock ? "TX LOCK: ON" : "TX LOCK: OFF"; if (cfgTxLock) bg = lcd.color565(20, 100, 50); }
   else if (b.key == TZ_MORE || b.key == TZ_BACK) bg = C_BTNB;
   if (pressed) { bg = C_AMBER; tc = C_BG; }
-  lcd.fillRoundRect(b.x, b.y, b.w, b.h, 8, bg);
-  lcd.drawRoundRect(b.x, b.y, b.w, b.h, 8, C_GRID);
+  ui3d::button(lcd, b.x, b.y, b.w, b.h, 8, bg, C_BG, pressed);
   lcd.setFont(&fonts::FreeSansBold12pt7b);
   lcd.setTextDatum(textdatum_t::middle_center);
-  lcd.setTextColor(tc);
-  lcd.drawString(l, b.x + b.w / 2, b.y + b.h / 2 - (prog >= 0 ? 4 : 0));
+  btnText(l, b.x + b.w / 2, ui3d::btnCY(b.y, b.h, pressed) - (prog >= 0 ? 4 : 0), tc, !pressed);
   if (prog >= 0) lcd.fillRect(b.x + 6, b.y + b.h - 11, (int)((b.w - 12) * (prog > 1 ? 1 : prog)), 6, C_BG);
 }
 
@@ -1393,8 +1381,7 @@ static void tzTile(String &last, int x, int y, int w, int h, const char *lab, co
   last = sig;
   tzChunks(x, y, w, h, [&](LGFX_Sprite &s, int ox) {
     s.fillRect(0, 0, s.width(), s.height(), C_BG);
-    s.fillRoundRect(-ox, 0, w, h, 8, C_PANEL);
-    s.drawRoundRect(-ox, 0, w, h, 8, C_GRID);
+    ui3d::well(s, -ox, 0, w, h, 8, C_PANEL, C_BG);
     s.setTextDatum(textdatum_t::middle_center);
     s.setFont(&fonts::FreeSans9pt7b);
     s.setTextColor(C_DIM);
@@ -1470,7 +1457,7 @@ static void drawTaurus(bool force) {
   else if (tz.tx) { hs = "ON AIR"; hc = C_RED; }
   else if (tz.op) { hs = "OPERATE"; hc = cOk; }
   else { hs = "STANDBY"; hc = C_DIM; }
-  clkBox(tzHdrSig, hs, 190, 6, 244, 40, &fonts::FreeSansBold18pt7b, 1.0f, hc, textdatum_t::middle_left, force);
+  clkBox(tzHdrSig, hs, 190, 6, NAV_X0 - 6 - 190, 40, &fonts::FreeSansBold18pt7b, 1.0f, hc, textdatum_t::middle_left, force);
 
   // barre: potenza (con picco), corrente, ROS d'antenna (solo in trasmissione)
   float pmax = tz.level == 'H' ? 2000 : tz.level == 'M' ? 1000 : 500;
@@ -1740,7 +1727,7 @@ static String mbSig[MB_N];
 static int mbDown = -1;                   // pulsante premuto (-1 nessuno)
 
 // pulsanti in alto, tra il titolo e la barra delle pagine: PEP/AVG e SETUP (luminosita')
-static const int MH_Y = 4, MH_H = 40, MH_W = 66, MH_X[2] = {292, 364};
+static const int MH_Y = 4, MH_H = 42, MH_W = 70, MH_X[2] = {244, 320};   // finiscono a 390, prima della barra delle pagine
 static String mhSig;
 static int mhDown = -1;
 static void mtHeadButtons(bool force) {
@@ -1751,12 +1738,10 @@ static void mtHeadButtons(bool force) {
   for (int i = 0; i < 2; i++) {
     bool pr = mhDown == i;
     uint16_t bg = pr ? C_AMBER : i == 0 ? lcd.color565(20, 60, 140) : C_BTNB;
-    lcd.fillRoundRect(MH_X[i], MH_Y, MH_W, MH_H, 8, bg);
-    lcd.drawRoundRect(MH_X[i], MH_Y, MH_W, MH_H, 8, C_GRID);
+    ui3d::button(lcd, MH_X[i], MH_Y, MH_W, MH_H, 8, bg, C_BG, pr);
     lcd.setFont(&fonts::FreeSansBold9pt7b);
     lcd.setTextDatum(textdatum_t::middle_center);
-    lcd.setTextColor(pr ? C_BG : C_TXT);
-    lcd.drawString(lab[i], MH_X[i] + MH_W / 2, MH_Y + MH_H / 2);
+    btnText(lab[i], MH_X[i] + MH_W / 2, ui3d::btnCY(MH_Y, MH_H, pr), pr ? C_BG : C_TXT, !pr);
   }
 }
 static void brightnessScreen();
@@ -1774,12 +1759,10 @@ static void mtButton(int i, bool force) {
   String sig = l + (pr ? "*" : "");
   if (!force && sig == mbSig[i]) return;
   mbSig[i] = sig;
-  lcd.fillRoundRect(MB_X[i], MB_Y, MB_W, MB_H, 8, bg);
-  lcd.drawRoundRect(MB_X[i], MB_Y, MB_W, MB_H, 8, C_GRID);
+  ui3d::button(lcd, MB_X[i], MB_Y, MB_W, MB_H, 8, bg, C_BG, pr);
   lcd.setFont(&fonts::FreeSansBold12pt7b);
   lcd.setTextDatum(textdatum_t::middle_center);
-  lcd.setTextColor(tc);
-  lcd.drawString(l, MB_X[i] + MB_W / 2, MB_Y + MB_H / 2);
+  btnText(l, MB_X[i] + MB_W / 2, ui3d::btnCY(MB_Y, MB_H, pr), tc, !pr);
 }
 
 static void mtPress(int x, int y) {
@@ -1832,10 +1815,10 @@ static void drawMeters(bool force) {
     lcd.setTextDatum(textdatum_t::middle_left);
     lcd.setTextColor(C_AMBER);
     lcd.drawString("METER", 24, 26);
-    int tx0 = 24 + lcd.textWidth("METER") + 14;
-    lcd.setFont(&fonts::FreeSansBold12pt7b);
+    int tx0 = 24 + lcd.textWidth("METER") + 12;   // "TAURUS" piccolo: deve finire prima di PEP (x = 244)
+    lcd.setFont(&fonts::FreeSans9pt7b);
     lcd.setTextColor(C_DIM);
-    lcd.drawString("TAURUS", tx0, 27);
+    lcd.drawString("TAURUS", tx0, 28);
     drawNav();
     lcd.drawFastHLine(24, 52, 752, C_GRID);
     if (mtOk < 0) {
@@ -1958,7 +1941,7 @@ static bool editText(const char *title, String &val, int mode /*0 litere mici,1 
     lcd.setTextDatum(textdatum_t::top_left);
     lcd.setTextColor(C_DIM);
     lcd.drawString(title, 12, 8);
-    lcd.fillRoundRect(10, 40, 780, 48, 6, C_PANEL);
+    ui3d::well(lcd, 10, 40, 780, 48, 6, C_PANEL, C_BG);
     lcd.setTextColor(C_TXT);
     lcd.setFont(&fonts::FreeSans18pt7b);
     lcd.setTextDatum(textdatum_t::middle_left);
@@ -1968,7 +1951,7 @@ static bool editText(const char *title, String &val, int mode /*0 litere mici,1 
     for (int i = 0; i < n; i++) {
       K &k = ks[i];
       uint16_t bg = k.code == -4 ? C_GREEN : k.code == -5 ? C_RED : C_BTN;
-      lcd.fillRoundRect(k.x, k.y, k.w, k.h, 6, bg);
+      ui3d::button(lcd, k.x, k.y, k.w, k.h, 6, bg, C_BG);
       String l;
       if (k.code > 0) l = String((char)k.code);
       else if (k.code == -1) l = mode == 1 ? "abc" : "ABC";
@@ -2027,12 +2010,12 @@ static bool pickNetwork(String &ssid) {
   lcd.drawString(n > 0 ? "Choose a network:" : "No network found", 20, 12);
   for (int i = 0; i < n; i++) {
     int y = 50 + i * 50;
-    lcd.fillRoundRect(20, y, 760, 44, 6, C_BTN);
+    ui3d::button(lcd, 20, y, 760, 44, 6, C_BTN, C_BG);
     lcd.setFont(&fonts::FreeSans12pt7b);
     lcd.setTextColor(C_TXT);
     lcd.drawString(WiFi.SSID(i) + "   (" + WiFi.RSSI(i) + " dBm)", 34, y + 10);
   }
-  lcd.fillRoundRect(640, 440, 140, 36, 6, C_RED);
+  ui3d::button(lcd, 640, 440, 140, 36, 6, C_RED, C_BG);
   lcd.setTextColor(C_TXT);
   lcd.drawString("Back", 670, 446);
   while (true) {
@@ -2076,21 +2059,20 @@ static void settingsScreen() {
       lcd.setFont(&fonts::FreeSans12pt7b);
       lcd.setTextColor(C_DIM);
       lcd.drawString(lbl[i], 20, y + 14);
-      lcd.fillRoundRect(220, y, 400, 52, 6, C_PANEL);
-      lcd.drawRoundRect(220, y, 400, 52, 6, C_GRID);
+      ui3d::well(lcd, 220, y, 400, 52, 6, C_PANEL, C_BG);
       lcd.setTextColor(C_TXT);
       lcd.drawString(vals[i], 234, y + 14);
     }
-    lcd.fillRoundRect(636, 126, 150, 52, 6, C_BTN);
+    ui3d::button(lcd, 636, 126, 150, 52, 6, C_BTN, C_BG);
     lcd.setTextColor(C_TXT);
     lcd.setFont(&fonts::FreeSansBold9pt7b);
     lcd.setTextDatum(textdatum_t::middle_center);
     lcd.drawString("SCAN WIFI", 711, 152);
-    lcd.fillRoundRect(636, 258, 150, 52, 6, C_BTNB);
+    ui3d::button(lcd, 636, 258, 150, 52, 6, C_BTNB, C_BG);
     lcd.drawString("DX CLUSTER", 711, 284);
-    lcd.fillRoundRect(400, 404, 180, 60, 8, C_GREEN);
+    ui3d::button(lcd, 400, 404, 180, 60, 8, C_GREEN, C_BG);
     lcd.drawString("SAVE", 490, 434);
-    lcd.fillRoundRect(600, 404, 180, 60, 8, C_RED);
+    ui3d::button(lcd, 600, 404, 180, 60, 8, C_RED, C_BG);
     lcd.drawString("CANCEL", 690, 434);
     lcd.setTextDatum(textdatum_t::top_left);
     lcd.setFont(&fonts::Font2);
@@ -2106,7 +2088,7 @@ static void settingsScreen() {
     if (ty >= 404 && ty < 464 && tx >= 400 && tx < 580) {
       double la, lo;
       if (!locToLL(loc, la, lo)) {
-        lcd.fillRoundRect(150, 180, 500, 100, 10, C_RED);
+        ui3d::button(lcd, 150, 180, 500, 100, 10, C_RED, C_BG);
         lcd.setFont(&fonts::FreeSansBold12pt7b);
         lcd.setTextColor(C_TXT);
         lcd.setTextDatum(textdatum_t::middle_center);
@@ -2170,8 +2152,7 @@ static void clusterScreen() {
         lcd.setFont(&fonts::FreeSans12pt7b);
         lcd.setTextColor(C_DIM);
         lcd.drawString(lb[i], 20, y + 14);
-        lcd.fillRoundRect(220, y, 560, 52, 6, C_PANEL);
-        lcd.drawRoundRect(220, y, 560, 52, 6, C_GRID);
+        ui3d::well(lcd, 220, y, 560, 52, 6, C_PANEL, C_BG);
         lcd.setTextColor(C_TXT);
         lcd.drawString(vv[i], 234, y + 14);
       }
@@ -2189,11 +2170,11 @@ static void clusterScreen() {
       lcd.setFont(&fonts::FreeSansBold9pt7b);
       lcd.setTextDatum(textdatum_t::middle_center);
       lcd.setTextColor(C_TXT);
-      lcd.fillRoundRect(20, 404, 180, 60, 8, C_BTN);
+      ui3d::button(lcd, 20, 404, 180, 60, 8, C_BTN, C_BG);
       lcd.drawString("REFRESH", 110, 434);
-      lcd.fillRoundRect(400, 404, 180, 60, 8, known ? C_GREEN : C_BTN);
+      ui3d::button(lcd, 400, 404, 180, 60, 8, known ? C_GREEN : C_BTN, C_BG);
       lcd.drawString("SAVE", 490, 434);
-      lcd.fillRoundRect(600, 404, 180, 60, 8, C_RED);
+      ui3d::button(lcd, 600, 404, 180, 60, 8, C_RED, C_BG);
       lcd.drawString("BACK", 690, 434);
     }
     int tx, ty; waitTap(tx, ty);
@@ -2223,8 +2204,7 @@ static void clusterScreen() {
 // ------------------------------------------------------------------ bande tracciate
 static void bandBtn(int i, bool on) {
   int x = 26 + (i % 5) * 152, y = 70 + (i / 5) * 82;
-  lcd.fillRoundRect(x, y, 140, 70, 8, on ? C_GREEN : C_BTN);
-  lcd.drawRoundRect(x, y, 140, 70, 8, C_GRID);
+  ui3d::button(lcd, x, y, 140, 70, 8, on ? C_GREEN : C_BTN, C_BG);
   lcd.setFont(&fonts::FreeSansBold12pt7b);
   lcd.setTextDatum(textdatum_t::middle_center);
   lcd.setTextColor(on ? C_TXT : C_DIM);
@@ -2248,13 +2228,13 @@ static void bandsScreen() {
   lcd.setFont(&fonts::FreeSansBold9pt7b);
   lcd.setTextDatum(textdatum_t::middle_center);
   lcd.setTextColor(C_TXT);
-  lcd.fillRoundRect(20, 404, 150, 60, 8, C_BTN);
+  ui3d::button(lcd, 20, 404, 150, 60, 8, C_BTN, C_BG);
   lcd.drawString("ALL", 95, 434);
-  lcd.fillRoundRect(182, 404, 150, 60, 8, C_BTN);
+  ui3d::button(lcd, 182, 404, 150, 60, 8, C_BTN, C_BG);
   lcd.drawString("NONE", 257, 434);
-  lcd.fillRoundRect(400, 404, 180, 60, 8, C_GREEN);
+  ui3d::button(lcd, 400, 404, 180, 60, 8, C_GREEN, C_BG);
   lcd.drawString("SAVE", 490, 434);
-  lcd.fillRoundRect(600, 404, 180, 60, 8, C_RED);
+  ui3d::button(lcd, 600, 404, 180, 60, 8, C_RED, C_BG);
   lcd.drawString("CANCEL", 690, 434);
   while (true) {
     int tx, ty; waitTap(tx, ty);
@@ -2417,6 +2397,11 @@ static void antTxTick(uint32_t now) {
   else { antLink = 0; antWait = antWait * 2 > 30000 ? 30000 : antWait * 2; antNext = now + antWait; }
 }
 
+// Tessera antenna: pulsante 3D con il disegno dell'antenna sullo sfondo (scelto dal nome: YAGI / LZA,
+// VERTICAL, DIPOLE, INV V, WINDOM / OCF, QUAD / LOOP, END FED / LONG WIRE, LOG), numero nella pastiglia
+// in alto a sinistra, nome e bande sotto. Si disegna in uno sprite e si manda allo schermo in un colpo.
+static LGFX_Sprite antSpr(&lcd);
+static m3d::Canvas cvAnt;
 static void antTile(int i, bool pressed, bool force) {
   bool on = antLink == 2 && an.ant == i + 1, wait = antLink == 2 && an.pending == i + 1;
   String bands;
@@ -2425,22 +2410,44 @@ static void antTile(int i, bool pressed, bool force) {
   if (!force && sig == antTileSig[i]) return;
   antTileSig[i] = sig;
   int x = antTileX(i);
-  lcd.fillRoundRect(x, AT_Y, AT_W, AT_H, 10, on ? C_GREEN : C_BTN);
-  uint16_t bc = pressed ? C_TXT : wait ? C_AMBER : C_GRID;
-  lcd.drawRoundRect(x, AT_Y, AT_W, AT_H, 10, bc);
-  if (pressed || wait) lcd.drawRoundRect(x + 1, AT_Y + 1, AT_W - 2, AT_H - 2, 9, bc), lcd.drawRoundRect(x + 2, AT_Y + 2, AT_W - 4, AT_H - 4, 8, bc);
-  lcd.setTextDatum(textdatum_t::middle_center);
-  lcd.setFont(&fonts::FreeSansBold24pt7b);
-  lcd.setTextColor(antLink == 2 ? C_TXT : C_DIM);
-  lcd.drawString(String(i + 1), x + AT_W / 2, AT_Y + 46);
-  lcd.setFont(&fonts::FreeSansBold12pt7b);
+  if (!antSpr.getBuffer()) {
+    antSpr.setColorDepth(16);
+    antSpr.setPsram(true);
+    antSpr.createSprite(AT_W, AT_H);
+    cvAnt = cvMap; cvAnt.p = (uint16_t *)antSpr.getBuffer(); cvAnt.w = AT_W; cvAnt.h = AT_H; cvAnt.clipAll();
+  }
+  if (!antSpr.getBuffer()) return;
+  LGFX_Sprite &s = antSpr;
+  int oy = pressed ? 2 : 0;   // premuta: il corpo scende di 2 punti
+  ui3d::button(s, 0, 0, AT_W, AT_H, 12, on ? C_GREEN : C_BTN, C_BG, pressed);
+  if (wait) { s.drawRoundRect(0, oy, AT_W, AT_H - 3, 12, C_AMBER); s.drawRoundRect(1, oy + 1, AT_W - 2, AT_H - 5, 11, C_AMBER); s.drawRoundRect(2, oy + 2, AT_W - 4, AT_H - 7, 10, C_AMBER); }
+  // disegno dell'antenna (sfondo della tessera)
+  ui3d::Ant t = ui3d::antType(an.name[i].c_str());
+  cvAnt.clip(4, 4 + oy, AT_W - 5, AT_H - 8 + oy);
+  if (on) ui3d::antIcon(cvAnt, t, 34, 16 + oy, 98, 68, 215, 255, 225, 0.62f);
+  else ui3d::antIcon(cvAnt, t, 34, 16 + oy, 98, 68, 160, 195, 240, antLink == 2 ? 0.55f : 0.30f);
+  // numero nella pastiglia
+  m3d::disc(cvAnt, 22.5f, 22.5f + oy, 15, 0, 0, 0, 0.38f);
+  m3d::ring(cvAnt, 22.5f, 22.5f + oy, 15, 1.4f, 255, 255, 255, 0.28f);
+  s.setTextDatum(textdatum_t::middle_center);
+  s.setFont(&fonts::FreeSansBold18pt7b);
+  s.setTextColor(antLink == 2 ? C_TXT : C_DIM);
+  s.drawString(String(i + 1), 23, 23 + oy);
+  // nome
+  s.setFont(&fonts::FreeSansBold12pt7b);
   String nm = an.name[i].length() ? an.name[i] : String("---");
-  while (nm.length() > 1 && lcd.textWidth(nm) > AT_W - 10) nm.remove(nm.length() - 1);
-  lcd.drawString(nm, x + AT_W / 2, AT_Y + 98);
-  lcd.setFont(&fonts::Font2);
-  lcd.setTextColor(on ? C_TXT : C_DIM);
-  while (bands.length() > 1 && lcd.textWidth(bands) > AT_W - 8) bands.remove(bands.length() - 1);
-  lcd.drawString(bands, x + AT_W / 2, AT_Y + 130);
+  if (s.textWidth(nm) > AT_W - 10) s.setFont(&fonts::FreeSansBold9pt7b);
+  while (nm.length() > 1 && s.textWidth(nm) > AT_W - 10) nm.remove(nm.length() - 1);
+  s.setTextColor(lcd.color565(0, 0, 0)); s.drawString(nm, AT_W / 2 + 1, 106 + oy);
+  s.setTextColor(antLink == 2 ? C_TXT : C_DIM); s.drawString(nm, AT_W / 2, 105 + oy);
+  // bande
+  s.setFont(&fonts::Font2);
+  s.setTextColor(on ? C_TXT : C_DIM);
+  while (bands.length() > 1 && s.textWidth(bands) > AT_W - 8) bands.remove(bands.length() - 1);
+  s.drawString(bands, AT_W / 2, 130 + oy);
+  lcdClip(x, AT_Y, AT_W, AT_H);
+  s.pushSprite(&lcd, x, AT_Y);
+  lcdUnclip();
 }
 
 static void antModeBtns(bool force) {
@@ -2450,12 +2457,10 @@ static void antModeBtns(bool force) {
   for (int k = 0; k < 2; k++) {
     bool sel = antLink == 2 && (k == 0 ? an.autoM : !an.autoM);
     int x = 24 + k * (AM_W + 8);
-    lcd.fillRoundRect(x, AM_Y, AM_W, AM_H, 10, sel ? C_AMBER : C_BTN);
-    lcd.drawRoundRect(x, AM_Y, AM_W, AM_H, 10, C_GRID);
+    ui3d::button(lcd, x, AM_Y, AM_W, AM_H, 10, sel ? C_AMBER : C_BTN, C_BG);
     lcd.setFont(&fonts::FreeSansBold12pt7b);
     lcd.setTextDatum(textdatum_t::middle_center);
-    lcd.setTextColor(sel ? C_BG : C_TXT);
-    lcd.drawString(k == 0 ? "AUTO" : "MANUAL", x + AM_W / 2, AM_Y + AM_H / 2);
+    btnText(k == 0 ? "AUTO" : "MANUAL", x + AM_W / 2, ui3d::btnCY(AM_Y, AM_H, false), sel ? C_BG : C_TXT, !sel);
   }
 }
 
@@ -2465,9 +2470,9 @@ static void antBandBtn(int i, bool force) {
   if (!force && sig == antBandSig[i]) return;
   antBandSig[i] = sig;
   int x = antBandX(i);
-  lcd.fillRoundRect(x, AB_Y, AB_W, AB_H, 8, an.map[i] ? C_BTNB : C_PANEL);
-  lcd.drawRoundRect(x, AB_Y, AB_W, AB_H, 8, cur ? C_AMBER : C_GRID);
-  if (cur) lcd.drawRoundRect(x + 1, AB_Y + 1, AB_W - 2, AB_H - 2, 7, C_AMBER);
+  if (an.map[i]) ui3d::button(lcd, x, AB_Y, AB_W, AB_H, 8, C_BTNB, C_BG);   // banda con antenna: in rilievo
+  else ui3d::well(lcd, x, AB_Y, AB_W, AB_H, 8, C_PANEL, C_BG);             // senza antenna: incassata
+  if (cur) { lcd.drawRoundRect(x, AB_Y, AB_W, AB_H - 3, 8, C_AMBER); lcd.drawRoundRect(x + 1, AB_Y + 1, AB_W - 2, AB_H - 5, 7, C_AMBER); }
   lcd.setTextDatum(textdatum_t::middle_center);
   lcd.setFont(&fonts::FreeSansBold9pt7b);
   lcd.setTextColor(cur ? C_AMBER : C_DIM);
@@ -2490,8 +2495,7 @@ static void drawAnt(bool force) {
     lcd.setTextColor(C_DIM);
     lcd.setTextDatum(textdatum_t::middle_left);
     lcd.drawString("AUTO: antenna for each band  (tap a band to change it)", 24, 302);
-    lcd.fillRoundRect(AS_X, AS_Y, AS_W, AS_H, 10, C_BTNB);
-    lcd.drawRoundRect(AS_X, AS_Y, AS_W, AS_H, 10, C_GRID);
+    ui3d::button(lcd, AS_X, AS_Y, AS_W, AS_H, 10, C_BTNB, C_BG);
     lcd.setFont(&fonts::FreeSansBold12pt7b);
     lcd.setTextDatum(textdatum_t::middle_center);
     lcd.setTextColor(C_TXT);
@@ -2505,7 +2509,7 @@ static void drawAnt(bool force) {
   else if (an.tx) { hs = "ON AIR"; hc = C_RED; }
   else if (an.autoM) { hs = "AUTO"; hc = lcd.color565(90, 220, 120); }
   else { hs = "MANUAL"; hc = C_AMBER; }
-  clkBox(antHdrSig, hs, 210, 6, 224, 40, &fonts::FreeSansBold18pt7b, 1.0f, hc, textdatum_t::middle_left, force);
+  clkBox(antHdrSig, hs, 210, 6, NAV_X0 - 6 - 210, 40, &fonts::FreeSansBold18pt7b, 1.0f, hc, textdatum_t::middle_left, force);
 
   for (int i = 0; i < ANT_N; i++) antTile(i, antHold == i && !antHoldDone, force);
   antModeBtns(force);
@@ -2554,21 +2558,19 @@ static void brightnessScreen() {
       lcd.setTextDatum(textdatum_t::middle_center);
       for (int k = 0; k < 2; k++) {
         int x = k ? 660 : 24;
-        lcd.fillRoundRect(x, 90, 116, 100, 12, C_BTN);
-        lcd.drawRoundRect(x, 90, 116, 100, 12, C_GRID);
+        ui3d::button(lcd, x, 90, 116, 100, 12, C_BTN, C_BG);
         lcd.setTextColor(C_TXT);
         lcd.drawString(k ? "+" : "-", x + 58, 138);
       }
       lcd.setFont(&fonts::FreeSansBold12pt7b);
       for (int i = 0; i < 5; i++) {
         int x = 24 + i * 152;
-        lcd.fillRoundRect(x, 250, 144, 64, 10, C_BTN);
-        lcd.drawRoundRect(x, 250, 144, 64, 10, C_GRID);
+        ui3d::button(lcd, x, 250, 144, 64, 10, C_BTN, C_BG);
         lcd.setTextColor(C_TXT);
         lcd.drawString(String(PR[i]) + " %", x + 72, 282);
       }
-      lcd.fillRoundRect(440, 404, 160, 60, 8, C_GREEN);
-      lcd.fillRoundRect(616, 404, 160, 60, 8, C_RED);
+      ui3d::button(lcd, 440, 404, 160, 60, 8, C_GREEN, C_BG);
+      ui3d::button(lcd, 616, 404, 160, 60, 8, C_RED, C_BG);
       lcd.drawString("SAVE", 520, 434);
       lcd.drawString("CANCEL", 696, 434);
       lcd.setFont(&fonts::Font2);
@@ -2584,7 +2586,7 @@ static void brightnessScreen() {
     lcd.setTextDatum(textdatum_t::middle_center);
     lcd.setTextColor(C_BEAM);
     lcd.drawString(String(v) + " %", 400, 126);
-    lcd.drawRoundRect(160, 190, 480, 26, 6, C_GRID);
+    ui3d::well(lcd, 160, 190, 480, 26, 6, C_PANEL, C_BG);
     lcd.fillRoundRect(162, 192, 476 * v / 100, 22, 5, C_AMBER);
     blSet(v);   // si vede subito
     int tx, ty; waitTap(tx, ty);
@@ -2612,16 +2614,15 @@ static void antSetupScreen() {
       lcd.setFont(&fonts::FreeSans12pt7b);
       lcd.setTextColor(C_DIM);
       lcd.drawString(i == 0 ? String("Switch IP") : "Antenna " + String(i), 20, y + 12);
-      lcd.fillRoundRect(220, y, 400, 48, 6, C_PANEL);
-      lcd.drawRoundRect(220, y, 400, 48, 6, C_GRID);
+      ui3d::well(lcd, 220, y, 400, 48, 6, C_PANEL, C_BG);
       lcd.setTextColor(C_TXT);
       lcd.drawString(i == 0 ? ip : nm[i - 1], 234, y + 12);
     }
     lcd.setFont(&fonts::FreeSansBold9pt7b);
     lcd.setTextDatum(textdatum_t::middle_center);
-    lcd.fillRoundRect(400, 404, 180, 60, 8, C_GREEN);
+    ui3d::button(lcd, 400, 404, 180, 60, 8, C_GREEN, C_BG);
     lcd.drawString("SAVE", 490, 434);
-    lcd.fillRoundRect(600, 404, 180, 60, 8, C_RED);
+    ui3d::button(lcd, 600, 404, 180, 60, 8, C_RED, C_BG);
     lcd.drawString("CANCEL", 690, 434);
     lcd.setTextDatum(textdatum_t::top_left);
     lcd.setFont(&fonts::Font2);
@@ -2977,6 +2978,7 @@ void setup() {
   C_BTNB = lcd.color565(70, 70, 110);
 
   for (auto *s : {&mapSpr, &frame}) { s->setPsram(true); s->setColorDepth(16); s->createSprite(PX, 480); }
+  map3dInit();
   // pannello info (142 KB) in RAM interna, per non competere con lo schermo sulla PSRAM; se non ci sta, PSRAM
   info.setColorDepth(16);
   info.setPsram(false);
