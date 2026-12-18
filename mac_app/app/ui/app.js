@@ -24,7 +24,8 @@ const FF = '"Helvetica Neue", Helvetica, Arial, sans-serif';
 const F = (px, bold) => (bold ? 'bold ' : '') + px + 'px ' + FF;
 const BANDN = ['160M', '80M', '60M', '40M', '30M', '20M', '17M', '15M', '12M', '10M', '6M', '4M', '2M', '70CM'];
 const NAV_L = ['MAP', 'CLOCK', 'DX', 'TAURUS', 'METER', 'ANT'];
-const NAV_X = [438, 492, 560, 602, 682, 750], NAV_W = [50, 64, 38, 76, 64, 44];
+// come sul display: larghezze adatte alle scritte, barra da x = 396 a 796
+const NAV_X = [396, 452, 531, 574, 665, 745], NAV_W = [53, 76, 40, 88, 77, 51], NAV_X0 = 396;
 const MAP_CX = 240, MAP_CY = 240, MAP_R = 232, PX = 480;
 const EARTH_KM = 6371, D2R = Math.PI / 180;
 
@@ -79,27 +80,68 @@ function fitText(s, font, maxW) {
 function hit(x, y, w, h, o) { hits.push(Object.assign({ x, y, w, h }, o)); }
 function isDown(id) { return down && down.id === id; }
 
+// ------------------------------------------------------------------ pulsanti 3D (come include/ui3d.h del display)
+function hexRGB(c) { const n = parseInt(c.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
+// k < 1 scurisce, k > 1 schiarisce verso il bianco
+function shade(c, k, a) {
+  let [r, g, b] = hexRGB(c);
+  if (k <= 1) { r *= k; g *= k; b *= k; } else { const t = (k - 1) * 0.55; r += (255 - r) * t; g += (255 - g) * t; b += (255 - b) * t; }
+  return 'rgba(' + Math.round(r) + ',' + Math.round(g) + ',' + Math.round(b) + ',' + (a == null ? 1 : a) + ')';
+}
+// corpo in rilievo con riflesso e ombra; premuto: scende di 2 punti, luce invertita. Restituisce il centro verticale.
+function btn3d(x, y, w, h, r, col, pr) {
+  const bh = h - 3, by = pr ? y + 2 : y;
+  r = Math.min(r, bh / 2);
+  if (!pr) { rr(x + 1, y + 3, w - 1, bh, r, 'rgba(0,0,0,.55)'); rr(x + 2, y + 2, w - 3, bh, r, 'rgba(0,0,0,.30)'); }
+  const g = ctx.createLinearGradient(0, by, 0, by + bh);
+  if (pr) { g.addColorStop(0, shade(col, 0.80)); g.addColorStop(1, shade(col, 1.10)); }
+  else { g.addColorStop(0, shade(col, 1.40)); g.addColorStop(0.46, shade(col, 1.16)); g.addColorStop(0.461, shade(col, 1.02)); g.addColorStop(1, shade(col, 0.78)); }
+  rr(x, by, w, bh, r, g);
+  if (!pr) { ctx.fillStyle = shade(col, 1.75, 0.9); ctx.fillRect(x + r * 0.6 + 1, by + 1, w - 2 * (r * 0.6 + 1), 1); }
+  rr(x + .5, by + .5, w - 1, bh - 1, r, null, shade(col, 0.45));
+  return by + bh / 2;
+}
+// campo incassato: ombra interna in alto, luce in basso
+function well(x, y, w, h, r, col) {
+  rr(x, y, w, h, r, shade(col, 0.55));
+  rr(x + 1, y + 2, w - 2, h - 3, r, col);
+  ctx.fillStyle = shade(col, 1.45); ctx.fillRect(x + r, y + h - 1, w - 2 * r, 1);
+  rr(x + .5, y + .5, w - 1, h - 1, r, null, shade(col, 0.70));
+}
+// scritta chiara con una leggera ombra
+function textSh(s, x, y, font, color, align, sh) {
+  if (sh !== false) text(s, x + 1, y + 1, font, 'rgba(0,0,0,.85)', align);
+  text(s, x, y, font, color, align);
+}
+
 // pulsante come sul display; o: {id, onDown, onUp, onClick, hold, color, font}
 function button(x, y, w, h, label, o) {
   o = o || {};
   const pr = isDown(o.id);
-  rr(x + .5, y + .5, w - 1, h - 1, 8, pr ? C.amber : (o.color || C.btn), C.grid);
-  text(label, x + w / 2, y + h / 2 - (o.prog != null ? 4 : 0), o.font || F(15, true), pr ? C.bg : (o.tc || C.txt), 'center');
+  const cy = btn3d(x, y, w, h, o.r || 8, pr ? C.amber : (o.color || C.btn), pr);
+  textSh(label, x + w / 2, cy - (o.prog != null ? 4 : 0), o.font || F(15, true), pr ? C.bg : (o.tc || C.txt), 'center', !pr);
   if (o.prog != null) { ctx.fillStyle = C.bg; ctx.fillRect(x + 8, y + h - 10, (w - 16) * Math.min(1, o.prog), 5); }
   if (o.id) hit(x, y, w, h, o);
 }
 
 function navBox(i) {
   if (page === 0) return { x: PX + 7 + (i % 3) * 106, y: 6 + Math.floor(i / 3) * 52, w: 100, h: 46 };
-  return { x: NAV_X[i], y: 4, w: NAV_W[i], h: 40 };
+  return { x: NAV_X[i], y: 4, w: NAV_W[i], h: 42 };
 }
 function drawNav() {
   for (let i = 0; i < 6; i++) {
     const b = navBox(i), cur = page === i;
-    rr(b.x + .5, b.y + .5, b.w - 1, b.h - 1, 8, cur ? C.amber : C.btn, C.grid);
-    text(NAV_L[i], b.x + b.w / 2, b.y + b.h / 2, F(page === 0 ? 19 : 14, true), cur ? C.bg : C.txt, 'center');
+    const pr = isDown('nav' + i);
+    const cy = btn3d(b.x, b.y, b.w, b.h, 8, cur || pr ? C.amber : C.btn, pr);
+    textSh(NAV_L[i], b.x + b.w / 2, cy, F(page === 0 ? 19 : 14, true), cur || pr ? C.bg : C.txt, 'center', !(cur || pr));
     hit(b.x, b.y, b.w, b.h, { id: 'nav' + i, onClick: () => goPage(i) });
   }
+}
+// scritta di stato nell'intestazione, che non deve arrivare alla barra delle pagine
+function hdrText(s, x, col) {
+  ctx.font = F(28, true);
+  const f = ctx.measureText(s).width > NAV_X0 - 8 - x ? F(20, true) : F(28, true);
+  text(s, x, 26, f, col);
 }
 function title(s) {
   text(s, 24, 26, F(28, true), C.amber);
@@ -155,65 +197,245 @@ function sunPos() {
   return [lat, lon];
 }
 
-// mappa di sfondo (coste, griglia, notte) in un canvas a parte: si rifa' quando cambia il locatore o ogni 10 minuti
+// ------------------------------------------------------------------ grafica 3D della mappa (come include/map3d.h del display)
+// Globo ombreggiato, continenti pieni in rilievo, zona notte morbida, cornice metallica.
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const smooth = (e0, e1, x) => { const t = clamp((x - e0) / (e1 - e0), 0, 1); return t * t * (3 - 2 * t); };
+const LW = 1440, LH = 720;          // continenti in lat/lon a 0.25 gradi
+let landLL = null;
+function buildLandRaster() {
+  landLL = new Uint8Array(LW * LH);
+  const pts = MAP.pts, seg = MAP.seg, xs = [];
+  for (let j = 0; j < LH; j++) {
+    const lat = 90 - (j + 0.5) * 0.25;
+    xs.length = 0;
+    for (let s = 0; s + 1 < seg.length; s++) {
+      const a = seg[s], z = seg[s + 1];
+      if (z - a < 3) continue;
+      for (let i = a; i < z; i++) {
+        const k = i + 1 < z ? i + 1 : a;
+        const la1 = pts[i][0] / 100, lo1 = pts[i][1] / 100, la2 = pts[k][0] / 100, lo2 = pts[k][1] / 100;
+        if ((la1 > lat) !== (la2 > lat)) xs.push(lo1 + (lat - la1) * (lo2 - lo1) / (la2 - la1));
+      }
+    }
+    xs.sort((a, b) => a - b);
+    for (let q = 0; q + 1 < xs.length; q += 2) {
+      const i0 = Math.max(0, Math.ceil((xs[q] + 180) * 4 - 0.5)), i1 = Math.min(LW - 1, Math.floor((xs[q + 1] + 180) * 4 - 0.5));
+      landLL.fill(1, j * LW + i0, j * LW + i1 + 1);
+    }
+  }
+}
+function landAt(lat, lon) {
+  lon = ((lon + 180) % 360 + 360) % 360 - 180;
+  const i = clamp(Math.floor((lon + 180) * 4), 0, LW - 1), j = clamp(Math.floor((90 - lat) * 4), 0, LH - 1);
+  return landLL[j * LW + i];
+}
+// maschera proiettata (0 fuori, 1 mare, 2 terra) a k punti per unita': si rifa' solo se cambia il locatore
+let pmask = null, pmaskKey = '';
+function buildProjMask(k) {
+  const N = 480 * k, cx = MAP_CX * k, cy = MAP_CY * k, R = MAP_R * k, s0 = sLat0, c0 = cLat0;
+  pmask = new Uint8Array(N * N);
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    const dx = x + 0.5 - cx, dy = y + 0.5 - cy, r = Math.hypot(dx, dy);
+    if (r > R + 0.5) continue;
+    const c = r / R * Math.PI, sa = r > 0 ? dx / r : 0, ca = r > 0 ? -dy / r : 1, sc = Math.sin(c), cc = Math.cos(c);
+    const sl = clamp(s0 * cc + c0 * sc * ca, -1, 1);
+    const lat = Math.asin(sl) / D2R, lon = myLon + Math.atan2(sa * sc * c0, cc - s0 * sl) / D2R;
+    pmask[y * N + x] = landAt(lat, lon) ? 2 : 1;
+  }
+}
+
+// mappa di sfondo in un canvas a parte: si rifa' quando cambia il locatore o ogni 10 minuti
 function renderMap() {
   const k = 2;   // il doppio dei punti: nitida anche sullo schermo Retina
-  const c = document.createElement('canvas'); c.width = 480 * k; c.height = 480 * k;
-  const g = c.getContext('2d'); g.scale(k, k);
-  g.fillStyle = C.bg; g.fillRect(0, 0, 480, 480);
-  g.beginPath(); g.arc(MAP_CX, MAP_CY, MAP_R, 0, 7); g.fillStyle = C.ocean; g.fill();
-  // notte e crepuscolo
+  const N = 480 * k, cx = MAP_CX * k, cy = MAP_CY * k, R = MAP_R * k, BEZ = 6 * k, RO = R + BEZ;
+  if (!landLL) buildLandRaster();
+  const key = myLat + ',' + myLon + ',' + k;
+  if (pmaskKey !== key) { buildProjMask(k); pmaskKey = key; }
+  const mk = (x, y) => (x < 0 || y < 0 || x >= N || y >= N) ? 0 : pmask[y * N + x];
+  // sole
   const [sa0, so0] = sunPos(), la = myLat * D2R, lo = myLon * D2R, sa = sa0 * D2R, so = so0 * D2R;
   const Sv = [Math.cos(sa) * Math.cos(so), Math.cos(sa) * Math.sin(so), Math.sin(sa)];
   const cs = Math.cos(la) * Math.cos(lo) * Sv[0] + Math.cos(la) * Math.sin(lo) * Sv[1] + Math.sin(la) * Sv[2];
   const ns = -Math.sin(la) * Math.cos(lo) * Sv[0] - Math.sin(la) * Math.sin(lo) * Sv[1] + Math.cos(la) * Sv[2];
   const es = -Math.sin(lo) * Sv[0] + Math.cos(lo) * Sv[1];
-  const ST = 2;
-  for (let y = MAP_CY - MAP_R; y < MAP_CY + MAP_R; y += ST) for (let x = MAP_CX - MAP_R; x < MAP_CX + MAP_R; x += ST) {
-    const dx = x + 1 - MAP_CX, dy = y + 1 - MAP_CY, r = Math.hypot(dx, dy);
-    if (r > MAP_R - 2) continue;
-    const cc = r / MAP_R * Math.PI;
-    let d = Math.cos(cc) * cs;
-    if (r > 0) d += Math.sin(cc) * ((-dy / r) * ns + (dx / r) * es);
-    if (d < -0.1) { g.fillStyle = '#040a16'; g.fillRect(x, y, ST, ST); }
-    else if (d < 0) { g.fillStyle = '#071428'; g.fillRect(x, y, ST, ST); }
-  }
-  g.strokeStyle = C.grid; g.lineWidth = 1;
-  for (let km = 5000; km < 20000; km += 5000) { g.beginPath(); g.arc(MAP_CX, MAP_CY, MAP_R * km / 20015, 0, 7); g.stroke(); }
-  for (let a = 0; a < 360; a += 30) { const [x, y] = polar(a, MAP_R); g.beginPath(); g.moveTo(MAP_CX, MAP_CY); g.lineTo(x, y); g.stroke(); }
-  // coste
-  g.strokeStyle = C.land; g.lineWidth = 1.1; g.lineJoin = 'round';
-  for (let s = 0; s + 1 < MAP.seg.length; s++) {
-    let px = 0, py = 0, have = false;
-    g.beginPath();
-    for (let i = MAP.seg[s]; i < MAP.seg[s + 1]; i++) {
-      const [x, y] = proj(MAP.pts[i][0] / 100, MAP.pts[i][1] / 100);
-      if (have && Math.abs(x - px) + Math.abs(y - py) < 70) g.lineTo(x, y); else g.moveTo(x, y);
-      px = x; py = y; have = true;
+  // luce in alto a sinistra
+  let Lx = -0.42, Ly = -0.56, Lz = 0.71, ln = Math.hypot(Lx, Ly, Lz); Lx /= ln; Ly /= ln; Lz /= ln;
+  let Hx = Lx, Hy = Ly, Hz = Lz + 1; ln = Math.hypot(Hx, Hy, Hz); Hx /= ln; Hy /= ln; Hz /= ln;
+  const rings = [5000, 10000, 15000].map(km => R * km / 20015);
+  const bg = [14, 18, 26];
+  const c = document.createElement('canvas'); c.width = N; c.height = N;
+  const g = c.getContext('2d');
+  const img = g.createImageData(N, N), px = img.data;
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    const dx = x + 0.5 - cx, dy = y + 0.5 - cy, r = Math.hypot(dx, dy);
+    // sfondo con l'ombra del globo
+    const sh = 1 - 0.55 * (1 - smooth(RO - 4 * k, RO + 12 * k, Math.hypot(dx - 4 * k, dy - 7 * k)));
+    let fr = bg[0] * sh, fg = bg[1] * sh, fb = bg[2] * sh;
+    if (r < RO + 1) {   // cornice metallica
+      const nx = r > 0 ? dx / r : 0, ny = r > 0 ? dy / r : 0;
+      const l = -(nx * -0.6 + ny * -0.8), t = clamp((r - R) / BEZ, 0, 1), prof = 1 - 2 * t;
+      const m = 118 + 62 * l * prof + 34 * (1 - Math.abs(2 * t - 1)) - 20 * ny;
+      const a = clamp(RO + 0.5 - r, 0, 1);
+      fr += (m * 0.86 - fr) * a; fg += (m * 0.93 - fg) * a; fb += (m * 1.06 - fb) * a;
     }
-    g.stroke();
+    if (r < R + 0.5) {
+      const rn = r / R, nx = dx / R, ny = dy / R, nz = Math.sqrt(clamp(1 - rn * rn, 0, 1));
+      const dif = clamp(nx * Lx + ny * Ly + nz * Lz, 0, 1);
+      const spec = Math.pow(clamp(nx * Hx + ny * Hy + nz * Hz, 0, 1), 32);
+      const v = pmask[y * N + x];
+      let gr, gg, gb;
+      if (v === 2) {   // terra in rilievo
+        let emb = 0;
+        if (mk(x - k, y - k) === 1 || mk(x - 2 * k, y - 2 * k) === 1) emb += 0.38;
+        if (mk(x + k, y + k) === 1 || mk(x + 2 * k, y + 2 * k) === 1) emb -= 0.42;
+        const kk = (0.38 + 0.78 * dif) * (1 + emb);
+        gr = 70 * kk + 25 * spec; gg = 150 * kk + 30 * spec; gb = 92 * kk + 25 * spec;
+      } else {         // mare
+        const kk = Math.pow(dif, 1.25);
+        gr = 4 + 16 * kk; gg = 18 + 58 * kk; gb = 44 + 104 * kk;
+        const o = 2 * k;
+        if (mk(x + o, y) === 2 || mk(x - o, y) === 2 || mk(x, y + o) === 2 || mk(x, y - o) === 2) { gr += 8; gg += 22; gb += 22; }
+        gr += 70 * spec; gg += 95 * spec; gb += 120 * spec;
+      }
+      for (const rq of rings) {
+        const e = Math.abs(r - rq);
+        if (e < 1.2 * k) { const a = 0.22 * (1 - e / (1.2 * k)); gr += (150 - gr) * a; gg += (200 - gg) * a; gb += (255 - gb) * a; }
+      }
+      // notte morbida con "grey line"
+      const cc = rn * Math.PI;
+      let d = Math.cos(cc) * cs;
+      if (r > 0) d += Math.sin(cc) * ((-dy / r) * ns + (dx / r) * es);
+      const nf = smooth(0.06, -0.10, d), gl = 0.6 * (1 - clamp(Math.abs(d + 0.02) / 0.07, 0, 1));
+      gr = gr * (1 - 0.66 * nf) + 2 * nf + 26 * gl * gl;
+      gg = gg * (1 - 0.62 * nf) + 6 * nf + 12 * gl * gl;
+      gb = gb * (1 - 0.50 * nf) + 20 * nf;
+      if (rn > 0.86) { const a = ((rn - 0.86) / 0.14) ** 2; gr += 16 * a; gg += 70 * a; gb += 135 * a; }
+      const a = clamp(R + 0.5 - r, 0, 1);
+      fr += (gr - fr) * a; fg += (gg - fg) * a; fb += (gb - fb) * a;
+    }
+    const o = (y * N + x) * 4;
+    px[o] = fr; px[o + 1] = fg; px[o + 2] = fb; px[o + 3] = 255;
   }
-  // graduazione
-  g.strokeStyle = C.txt; g.fillStyle = C.txt; g.lineWidth = 1;
-  g.font = F(10, true); g.textAlign = 'center'; g.textBaseline = 'middle';
-  for (let a = 0; a < 360; a += 10) {
-    const [x1, y1] = polar(a, MAP_R), [x2, y2] = polar(a, MAP_R - (a % 30 ? 5 : 10));
-    g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke();
-    if (a % 30 === 0) { const [x, y] = polar(a, MAP_R - 19); g.fillText({ 0: 'N', 90: 'E', 180: 'S', 270: 'W' }[a] || String(a), x, y); }
+  g.putImageData(img, 0, 0);
+  g.scale(k, k);
+  g.lineCap = 'round';
+  // raggi ogni 30 gradi
+  for (let a = 0; a < 360; a += 30) {
+    const [x0, y0] = polarF(a, 16), [x1, y1] = polarF(a, MAP_R - 30);
+    g.strokeStyle = 'rgba(150,200,255,' + (a % 90 ? 0.13 : 0.22) + ')'; g.lineWidth = 1;
+    g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke();
   }
-  g.beginPath(); g.arc(MAP_CX, MAP_CY, MAP_R, 0, 7); g.stroke();
+  // tacche sul bordo, con ombra
+  for (let a = 0; a < 360; a += 5) {
+    const l = a % 30 === 0 ? 11 : a % 10 === 0 ? 7 : 4, w = a % 30 ? 1.2 : 2;
+    const [x0, y0] = polarF(a, MAP_R - 1), [x1, y1] = polarF(a, MAP_R - 1 - l);
+    g.lineWidth = w; g.lineCap = 'butt';
+    g.strokeStyle = 'rgba(0,0,0,.45)'; g.beginPath(); g.moveTo(x0 + 0.7, y0 + 1); g.lineTo(x1 + 0.7, y1 + 1); g.stroke();
+    g.strokeStyle = 'rgba(225,235,250,' + (a % 10 ? 0.55 : 0.9) + ')'; g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke();
+  }
+  // numeri dei gradi
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  for (let a = 0; a < 360; a += 30) {
+    const [x, y] = polarF(a, MAP_R - 22), nm = { 0: 'N', 90: 'E', 180: 'S', 270: 'W' }[a];
+    g.font = nm ? F(14, true) : F(10, true);
+    g.fillStyle = '#000'; g.fillText(nm || String(a), x + 1, y + 1);
+    g.fillStyle = nm ? C.txt : '#bed2eb'; g.fillText(nm || String(a), x, y);
+  }
   // paesi
-  g.font = F(9, true); g.textAlign = 'left'; g.fillStyle = C.amber;
+  g.font = F(9, true); g.textAlign = 'left';
   dxXY = DXCC.map(d => proj(d[2] / 100, d[3] / 100));
   DXCC.forEach((d, i) => {
     if (!d[4]) return;
     const [x, y] = dxXY[i];
-    g.beginPath(); g.arc(x, y, 2, 0, 7); g.fill();
-    g.fillText(d[0], x + 4, y);
+    dot3d(g, x, y, 2.2, [255, 180, 40]);
+    g.fillStyle = '#000'; g.fillText(d[0], x + 6, y + 1);
+    g.fillStyle = C.amber; g.fillText(d[0], x + 5, y);
   });
-  g.fillStyle = C.red; g.beginPath(); g.arc(MAP_CX, MAP_CY, 4, 0, 7); g.fill();
-  g.fillStyle = C.txt; g.font = F(15, true); g.textBaseline = 'top'; g.fillText(fmtLoc(cfg.locator), 6, 5);
+  dot3d(g, MAP_CX, MAP_CY, 4, [220, 40, 50]);
+  g.font = F(15, true); g.textBaseline = 'top';
+  g.fillStyle = '#000'; g.fillText(fmtLoc(cfg.locator), 7, 6);
+  g.fillStyle = C.txt; g.fillText(fmtLoc(cfg.locator), 6, 5);
   mapImg = c; mapAt = Date.now();
+}
+
+function polarF(az, r) { const a = az * D2R; return [MAP_CX + r * Math.sin(a), MAP_CY - r * Math.cos(a)]; }
+const rgba = (c, a) => 'rgba(' + c[0] + ',' + c[1] + ',' + c[2] + ',' + a + ')';
+// punto con alone e riflesso (paesi e spot)
+function dot3d(g, x, y, rad, c) {
+  g.fillStyle = 'rgba(0,0,0,.55)'; g.beginPath(); g.arc(x + 0.8, y + 1.2, rad + 0.6, 0, 7); g.fill();
+  g.fillStyle = rgba(c, 0.18); g.beginPath(); g.arc(x, y, rad + 2.5, 0, 7); g.fill();
+  g.fillStyle = rgba(c, 1); g.beginPath(); g.arc(x, y, rad, 0, 7); g.fill();
+  g.fillStyle = 'rgba(255,255,255,.55)'; g.beginPath(); g.arc(x - rad * 0.3, y - rad * 0.35, rad * 0.45, 0, 7); g.fill();
+}
+function tri(g, a, b, c, col) { g.fillStyle = col; g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.lineTo(c[0], c[1]); g.closePath(); g.fill(); }
+
+// bersaglio: linea tratteggiata ambra, mirino sul punto e indice sulla cornice
+function drawTarget(g, az, havePt, px, py) {
+  const [ex, ey] = polarF(az, MAP_R - 4), [sx, sy] = polarF(az, 16);
+  g.save();
+  g.lineCap = 'butt'; g.setLineDash([7, 6]); g.lineWidth = 2;
+  g.strokeStyle = 'rgba(0,0,0,.35)'; g.beginPath(); g.moveTo(sx + 1, sy + 1.5); g.lineTo(ex + 1, ey + 1.5); g.stroke();
+  g.strokeStyle = 'rgba(255,186,50,.95)'; g.beginPath(); g.moveTo(sx, sy); g.lineTo(ex, ey); g.stroke();
+  g.setLineDash([]);
+  if (havePt) {
+    g.lineWidth = 2; g.strokeStyle = 'rgba(0,0,0,.35)'; g.beginPath(); g.arc(px + 1, py + 1.5, 7, 0, 7); g.stroke();
+    g.lineWidth = 1.8; g.strokeStyle = '#ffba32'; g.beginPath(); g.arc(px, py, 7, 0, 7); g.stroke();
+    g.lineWidth = 1.4; g.beginPath();
+    g.moveTo(px - 11, py); g.lineTo(px - 4, py); g.moveTo(px + 4, py); g.lineTo(px + 11, py);
+    g.moveTo(px, py - 11); g.lineTo(px, py - 4); g.moveTo(px, py + 4); g.lineTo(px, py + 11); g.stroke();
+    g.fillStyle = '#ffdc78'; g.beginPath(); g.arc(px, py, 1.8, 0, 7); g.fill();
+  }
+  tri(g, polarF(az, MAP_R - 2), polarF(az - 2.2, MAP_R + 6.5), polarF(az + 2.2, MAP_R + 6.5), '#ffba32');
+  g.restore();
+}
+
+// lancetta d'antenna: fascio traslucido, ombra, due facce (una in luce), coda metallica, mozzo a cupola
+const BEAM_FAN = true;   // false = solo lancetta, senza fascio
+function drawNeedle(g, az) {
+  const R = MAP_R, cx = MAP_CX, cy = MAP_CY, FAN = 15, TAIL = 36, NW = 8;
+  const ux = Math.sin(az * D2R), uy = -Math.cos(az * D2R), vx = -uy, vy = ux;
+  const tip = [cx + ux * (R - 10), cy + uy * (R - 10)], tail = [cx - ux * TAIL, cy - uy * TAIL];
+  const rgt = [cx + vx * NW, cy + vy * NW], lft = [cx - vx * NW, cy - vy * NW], ctr = [cx, cy];
+  const th = (az - 90) * D2R;
+  g.save();
+  if (BEAM_FAN) {
+    for (const [f, a0] of [[FAN + 3, 0.10], [FAN, 0.20]]) {
+      const gr = g.createRadialGradient(cx, cy, 14, cx, cy, R);
+      gr.addColorStop(0, 'rgba(70,210,255,0)'); gr.addColorStop(0.08, rgba([70, 210, 255], a0 * 1.5));
+      gr.addColorStop(1, rgba([70, 210, 255], a0 * 0.35));
+      g.fillStyle = gr; g.beginPath(); g.moveTo(cx, cy); g.arc(cx, cy, R - 1, th - f * D2R, th + f * D2R); g.closePath(); g.fill();
+    }
+  }
+  // ombra
+  g.fillStyle = 'rgba(0,0,0,.42)';
+  g.beginPath(); g.moveTo(tip[0] + 5, tip[1] + 7); g.lineTo(rgt[0] + 5, rgt[1] + 7); g.lineTo(tail[0] + 5, tail[1] + 7); g.lineTo(lft[0] + 5, lft[1] + 7); g.closePath(); g.fill();
+  g.beginPath(); g.arc(cx + 5, cy + 7, 13, 0, 7); g.fill();
+  // facce: la luce viene dall'alto a sinistra
+  const lr = clamp(0.5 + 0.5 * (vx * -0.6 + vy * -0.8), 0, 1), kr = 0.45 + 0.55 * lr, kl = 0.45 + 0.55 * (1 - lr);
+  const col = (k, a, b, c, d, e, f) => 'rgb(' + Math.round(a + b * k) + ',' + Math.round(c + d * k) + ',' + Math.round(e + f * k) + ')';
+  tri(g, ctr, tip, rgt, col(kr, 70, 110, 150, 95, 200, 55));
+  tri(g, ctr, tip, lft, col(kl, 70, 110, 150, 95, 200, 55));
+  tri(g, ctr, tail, rgt, col(kr, 70, 90, 76, 92, 88, 96));
+  tri(g, ctr, tail, lft, col(kl, 70, 90, 76, 92, 88, 96));
+  g.lineCap = 'round';
+  g.strokeStyle = 'rgba(235,250,255,.75)'; g.lineWidth = 1; g.beginPath(); g.moveTo(cx, cy); g.lineTo(tip[0], tip[1]); g.stroke();
+  g.strokeStyle = 'rgba(10,40,70,.55)'; g.lineWidth = 0.8;
+  g.beginPath(); g.moveTo(rgt[0], rgt[1]); g.lineTo(tip[0], tip[1]); g.lineTo(lft[0], lft[1]); g.stroke();
+  // punta luminosa
+  g.fillStyle = 'rgba(120,230,255,.25)'; g.beginPath(); g.arc(tip[0], tip[1], 6, 0, 7); g.fill();
+  g.fillStyle = '#e6faff'; g.beginPath(); g.arc(tip[0], tip[1], 2.4, 0, 7); g.fill();
+  // indice sulla cornice
+  const a1 = polarF(az, R - 3), b1 = polarF(az - 2.6, R + 6.5), c1 = polarF(az + 2.6, R + 6.5);
+  tri(g, [a1[0] + 1.5, a1[1] + 2], [b1[0] + 1.5, b1[1] + 2], [c1[0] + 1.5, c1[1] + 2], 'rgba(0,0,0,.45)');
+  tri(g, a1, b1, c1, '#50d7ff');
+  // mozzo metallico
+  const hg = g.createRadialGradient(cx - 4, cy - 5, 0.5, cx, cy, 12.5);
+  hg.addColorStop(0, '#ffffff'); hg.addColorStop(0.25, '#c9ced8'); hg.addColorStop(0.75, '#5a606c'); hg.addColorStop(1, '#262a32');
+  g.fillStyle = hg; g.beginPath(); g.arc(cx, cy, 12.5, 0, 7); g.fill();
+  g.fillStyle = '#961419'; g.beginPath(); g.arc(cx, cy, 3.6, 0, 7); g.fill();
+  g.fillStyle = 'rgba(255,120,120,.9)'; g.beginPath(); g.arc(cx - 0.9, cy - 1.1, 1.6, 0, 7); g.fill();
+  g.restore();
 }
 
 // ------------------------------------------------------------------ rotore
@@ -277,29 +499,21 @@ function drawMapPage() {
   // spot del cluster
   ctx.font = F(9, true); ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
   for (const d of mapDots()) {
-    const c = d.st === 'N' ? '#6eff96' : C.amber;
-    ctx.beginPath(); ctx.arc(d.x, d.y, 4, 0, 7); ctx.fillStyle = c; ctx.fill(); ctx.strokeStyle = C.bg; ctx.lineWidth = 1.5; ctx.stroke();
-    if (d.st === 'N') { ctx.fillStyle = c; ctx.fillText(d.call, d.x + 9, d.y); }
+    const nw = d.st === 'N';
+    dot3d(ctx, d.x, d.y, 4, nw ? [110, 255, 150] : [255, 180, 40]);
+    if (nw) { ctx.fillStyle = '#000'; ctx.fillText(d.call, d.x + 10, d.y + 1); ctx.fillStyle = '#6eff96'; ctx.fillText(d.call, d.x + 9, d.y); }
   }
   // bersaglio
-  if (tgt) {
-    const [x, y] = polar(tgt.bear, MAP_R);
-    ctx.strokeStyle = C.amber; ctx.lineWidth = 1.4; ctx.beginPath(); ctx.moveTo(MAP_CX, MAP_CY); ctx.lineTo(x, y); ctx.stroke();
-    if (tgt.x >= 0 && !tgt.lp) { ctx.beginPath(); ctx.arc(tgt.x, tgt.y, 6, 0, 7); ctx.stroke(); }
-  }
+  if (tgt) drawTarget(ctx, tgt.bear, tgt.x >= 0 && !tgt.lp, tgt.x, tgt.y);
   // antenna
   const az = curAz();
-  if (az != null) {
-    const b = az % 360, [x, y] = polar(b, MAP_R), [xl, yl] = polar(b - 12, MAP_R - 22), [xr, yr] = polar(b + 12, MAP_R - 22);
-    ctx.strokeStyle = C.beam; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(MAP_CX, MAP_CY); ctx.lineTo(x, y); ctx.stroke();
-    ctx.fillStyle = C.beam; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(xl, yl); ctx.lineTo(xr, yr); ctx.closePath(); ctx.fill();
-  }
+  if (az != null) drawNeedle(ctx, az % 360);
   // velocita' del rotore
   button(6, 434, 100, 40, cfg.speed ? 'SPEED ' + cfg.speed : 'SPEED --', { id: 'speed', onClick: () => setCfg({ speed: (cfg.speed + 1) % 5 }) });
   // indicatore dell'amplificatore
   const st = ampFresh() ? S.amp.st : null;
   if (st && (st.tx || st.op)) {
-    rr(388, 436, 88, 40, 8, st.tx ? C.red : '#146432');
+    btn3d(388, 436, 88, 40, 8, st.tx ? C.red : '#146432');
     text(st.tx ? 'ON AIR' : 'AMP', 432, 447, F(15, true), C.txt, 'center');
     text(st.tx ? st.pout + ' W' : 'READY', 432, 465, F(15, true), C.txt, 'center');
   }
@@ -373,7 +587,9 @@ function drawClock() {
   ctx.fillStyle = C.bg; ctx.fillRect(0, 0, W, H);
   text(cfg.call, 24, 36, F(40, true), C.amber, 'left');
   ctx.font = F(40, true); const w = ctx.measureText(cfg.call).width;
-  text(cfg.name || '', 24 + w + 24, 36, F(40, true), C.dim, 'left');
+  ctx.font = F(40, true);
+  const big = 24 + w + 24 + ctx.measureText(cfg.name || '').width < NAV_X0 - 8;
+  text(cfg.name || '', 24 + w + 24, big ? 36 : 40, F(big ? 40 : 28, true), C.dim, 'left');
   drawNav();
   ctx.fillStyle = C.grid; ctx.fillRect(24, 66, 752, 1); ctx.fillRect(24, 244, 752, 1);
   text('UTC', 24, 134, F(28, true), C.dim); text('LOCAL', 24, 296, F(28, true), C.dim);
@@ -393,7 +609,7 @@ function cxList() { const m = cfg.bands; return S && S.cx.ok ? S.cx.spots.filter
 function drawCluster() {
   ctx.fillStyle = C.bg; ctx.fillRect(0, 0, W, H);
   text('DX CLUSTER', 24, 24, F(28, true), C.amber);
-  button(318, 4, 110, 40, 'BANDS', { id: 'bands', onClick: bandsDialog });
+  button(282, 4, 106, 42, 'BANDS', { id: 'bands', onClick: bandsDialog });
   drawNav();
   ctx.fillStyle = C.grid; ctx.fillRect(24, 58, 752, 1);
   text('FREQ kHz', 26, 70, F(14), C.dim); text('CALL', 150, 70, F(14), C.dim); text('COUNTRY', 320, 70, F(14), C.dim);
@@ -464,7 +680,7 @@ function tzBar(y, lab, value, minv, maxv, txt, amb, red, peak) {
   text(txt, 774, BY + BH / 2, F(20, true), C.txt, 'right');
 }
 function tzTile(x, y, w, h, lab, val, col) {
-  rr(x + .5, y + .5, w - 1, h - 1, 8, C.panel, C.grid);
+  well(x, y, w, h, 8, C.panel);
   text(lab, x + w / 2, y + 11, F(13), C.dim, 'center');
   const f = val.length > 30 ? F(15, true) : val.length > 8 ? F(20, true) : F(28, true);
   text(fitText(val, f, w - 8), x + w / 2, y + h - 17, f, col, 'center');
@@ -488,7 +704,7 @@ function drawTaurus() {
   else if (st.tx) { hs = 'ON AIR'; hc = C.red; }
   else if (st.op) { hs = 'OPERATE'; hc = C.ok; }
   else { hs = 'STANDBY'; hc = C.dim; }
-  text(hs, 194, 26, F(28, true), hc);
+  hdrText(hs, 194, hc);
   const pmax = ok && st.level === 'H' ? 2000 : ok && st.level === 'M' ? 1000 : 500, tx = ok && st.tx;
   tzBar(58, 'PA OUT', ok ? st.pout : 0, 0, pmax, ok ? st.pout + ' W' : '---', 28, 36, ok ? tzPeak : -1);
   tzBar(108, 'I PA', ok ? st.ipa : 0, 0, 50, ok ? st.ipa.toFixed(1) + ' A' : '---', 28, 36, -1);
@@ -598,9 +814,9 @@ function drawMeters() {
   ctx.fillStyle = C.bg; ctx.fillRect(0, 0, W, H);
   title('METER');
   ctx.font = F(28, true);
-  text('TAURUS', 24 + ctx.measureText('METER').width + 14, 27, F(20, true), C.dim);
-  button(292, 4, 66, 40, cfg.pwravg ? 'AVG' : 'PEP', { id: 'pep', color: '#143c8c', onClick: () => setCfg({ pwravg: !cfg.pwravg }) });
-  button(364, 4, 66, 40, 'SETUP', { id: 'mset', color: C.btnb, onClick: brightDialog });
+  text('TAURUS', 24 + ctx.measureText('METER').width + 12, 28, F(14), C.dim);   // piccolo: finisce prima di PEP
+  button(244, 4, 70, 42, cfg.pwravg ? 'AVG' : 'PEP', { id: 'pep', color: '#143c8c', onClick: () => setCfg({ pwravg: !cfg.pwravg }) });
+  button(320, 4, 70, 42, 'SETUP', { id: 'mset', color: C.btnb, onClick: brightDialog });
   drawNav();
   peakUpdate();
   const ok = ampFresh(), st = ok ? S.amp.st : null, tx = ok && st.tx;
@@ -661,6 +877,72 @@ function drawMeters() {
 // ------------------------------------------------------------------ pagina ANT (commutatore d'antenna)
 let antHold = -1, antHoldT = 0, antHoldDone = false;
 async function antCmd(path) { const r = await cmd({ t: 'ant', path }); return r; }
+// ------------------------------------------------------------------ disegni delle antenne (come ui3d.h)
+function antType(nm) {
+  const u = nm.toUpperCase(), h = (...k) => k.some(t => u.includes(t));
+  if (h('WINDOM', 'OCF', 'FD4', 'FD3', 'CAROLINA')) return 'windom';
+  if (h('INV')) return 'invv';
+  if (h('LOG', 'LPDA')) return 'logp';
+  if (h('QUAD', 'LOOP', 'DELTA', 'HEX')) return 'quad';
+  if (h('YAGI', 'LZA', 'BEAM', 'MOXON', 'EL ', 'ELE')) return 'yagi';
+  if (h('VERT', 'GP', 'GROUND', 'R7', 'R8', 'HF6', 'GAP', 'WHIP')) return 'vertical';
+  if (h('END', 'EFHW', 'LONG', 'WIRE', 'RANDOM', 'LW')) return 'endfed';
+  if (h('DIP', 'G5RV', 'ZS6BKW', 'TRAP', 'FAN')) return 'dipole';
+  return 'generic';
+}
+function antIcon(t, bx, by, bw, bh, col, a) {
+  const W = 2.2, cx = bx + bw / 2, yb = by + bh, g = ctx;
+  g.save(); g.globalAlpha = a; g.strokeStyle = col; g.fillStyle = col; g.lineCap = 'round';
+  const L = (x0, y0, x1, y1, w) => { g.lineWidth = w; g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke(); };
+  const D = (x, y, r) => { g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); };
+  const B = (x0, y0, x1, y1, w) => { g.lineCap = 'butt'; L(x0, y0, x1, y1, w); g.lineCap = 'round'; };
+  if (t === 'yagi' || t === 'logp') {
+    const y0 = by + bh * 0.40, x0 = bx + 6, x1 = bx + bw - 6;
+    L(cx, y0, cx, yb, W); L(x0, y0, x1, y0, W + 0.6);
+    const n = t === 'yagi' ? 6 : 8, hl = [0.40, 0.36, 0.33, 0.31, 0.29, 0.27];
+    for (let i = 0; i < n; i++) {
+      const x = x0 + 3 + (x1 - x0 - 6) * i / (n - 1), h = bh * (t === 'yagi' ? hl[i] : 0.42 - 0.035 * i);
+      L(x, y0 - h, x, y0 + h, t === 'yagi' ? W : W - 0.6);
+    }
+  } else if (t === 'vertical') {
+    const yf = yb - bh * 0.18;
+    L(cx, yf, cx, by + 2, W + 0.4);
+    for (let k = 0; k < 4; k++) L(cx - 4, by + bh * 0.42 + k * 3.2, cx + 4, by + bh * 0.42 + k * 3.2 + 1.6, 1.6);
+    L(cx, yf, bx + 8, yb - 1, W - 0.4); L(cx, yf, bx + bw - 8, yb - 1, W - 0.4);
+    L(cx, yf, cx - bw * 0.20, yb + 1, W - 0.8); L(cx, yf, cx + bw * 0.20, yb + 1, W - 0.8);
+    D(cx, by + 2, 2.6);
+  } else if (t === 'dipole' || t === 'windom') {
+    const yw = by + bh * 0.22, x0 = bx + 4, x1 = bx + bw - 4, xf = t === 'windom' ? x0 + (x1 - x0) * 0.34 : cx;
+    L(x0, yw, x0, yb, 1.4); L(x1, yw, x1, yb, 1.4);
+    L(x0 + 4, yw, xf - 4, yw + 3, W); L(xf + 4, yw + 3, x1 - 4, yw, W);
+    if (t === 'windom') B(xf - 5, yw + 2, xf + 5, yw + 2, 9); else B(xf - 4, yw, xf + 4, yw + 6, 6);
+    L(xf, yw + 6, xf + 2, yb, 1.6);
+    D(x0 + 3, yw, 2.2); D(x1 - 3, yw, 2.2);
+  } else if (t === 'invv') {
+    const ya = by + 3;
+    L(cx, ya, cx, yb, W); L(cx, ya, bx + 6, yb - bh * 0.30, W); L(cx, ya, bx + bw - 6, yb - bh * 0.30, W);
+    D(bx + 6, yb - bh * 0.30, 2.2); D(bx + bw - 6, yb - bh * 0.30, 2.2); B(cx - 3, ya + 2, cx + 3, ya + 8, 6);
+  } else if (t === 'quad') {
+    const s = bh * 0.62, y0 = by + 2, q = [[cx - s * 0.62, y0, s], [cx - s * 0.32 + 8, y0 + 4, s - 8]];
+    L(cx, y0 + s / 2, cx, yb, W);
+    g.lineWidth = W; for (const [x, y, ss] of q) g.strokeRect(x, y, ss, ss);
+    L(q[0][0] + s / 2, y0 + s / 2, q[1][0] + (s - 8) / 2, q[1][1] + (s - 8) / 2, W);
+  } else if (t === 'endfed') {
+    const xt = bx + bw - 8, yt = by + 3;
+    L(xt, yt, xt, yb, 1.6); L(bx + 14, yb - 10, xt - 3, yt + 2, W); B(bx + 8, yb - 14, bx + 18, yb - 6, 8); D(xt - 3, yt + 2, 2.2);
+  } else {
+    const yc = by + bh * 0.33;
+    L(cx, by + bh * 0.35, cx, yb, W); D(cx, yc, 3);
+    g.lineWidth = 1.8;
+    for (let k = 1; k <= 3; k++) for (const sgn of [-1, 1]) {
+      g.beginPath();
+      if (sgn > 0) g.arc(cx, yc, k * bh * 0.14, -0.75, 0.75); else g.arc(cx, yc, k * bh * 0.14, Math.PI - 0.75, Math.PI + 0.75);
+      g.stroke();
+    }
+  }
+  g.restore();
+}
+
 function drawAnt() {
   ctx.fillStyle = C.bg; ctx.fillRect(0, 0, W, H);
   title('ANTENNA'); drawNav();
@@ -668,22 +950,33 @@ function drawAnt() {
   let hs, hc;
   if (a.link === 5) { hs = 'CONNECTING'; hc = C.amber; } else if (!ok) { hs = 'NO LINK'; hc = C.red; }
   else if (st.tx) { hs = 'ON AIR'; hc = C.red; } else if (st.auto) { hs = 'AUTO'; hc = C.ok; } else { hs = 'MANUAL'; hc = C.amber; }
-  text(hs, 214, 26, F(28, true), hc);
+  hdrText(hs, 214, hc);
   for (let i = 0; i < 5; i++) {
     const x = 24 + i * 152, on = ok && st.ant === i + 1, wait = ok && st.pending === i + 1, pr = antHold === i && !antHoldDone;
-    rr(x + .5, 64.5, 143, 149, 10, on ? C.green : C.btn, pr ? C.txt : wait ? C.amber : C.grid, pr || wait ? 3 : 1);
-    text(String(i + 1), x + 72, 110, F(42, true), ok ? C.txt : C.dim, 'center');
-    text(fitText(st.names[i] || '---', F(20, true), 134), x + 72, 162, F(20, true), ok ? C.txt : C.dim, 'center');
+    const oy = pr ? 2 : 0, y0 = 64;
+    btn3d(x, y0, 144, 150, 12, on ? C.green : C.btn, pr);
+    if (wait) rr(x + 1.5, y0 + 1.5 + oy, 141, 144, 11, null, C.amber, 3);
+    // disegno dell'antenna sullo sfondo, scelto dal nome
+    ctx.save(); ctx.beginPath(); ctx.roundRect(x + 4, y0 + 4 + oy, 136, 139, 9); ctx.clip();
+    antIcon(antType(st.names[i] || ''), x + 34, y0 + 16 + oy, 98, 68, on ? '#d7ffe1' : '#a0c3f0', on ? 0.62 : ok ? 0.55 : 0.30);
+    ctx.restore();
+    // numero nella pastiglia
+    ctx.fillStyle = 'rgba(0,0,0,.38)'; ctx.beginPath(); ctx.arc(x + 22.5, y0 + 22.5 + oy, 15, 0, 7); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,.28)'; ctx.lineWidth = 1.4; ctx.stroke();
+    text(String(i + 1), x + 23, y0 + 24 + oy, F(24, true), ok ? C.txt : C.dim, 'center');
+    ctx.font = F(19, true);
+    const nf = ctx.measureText(st.names[i] || '---').width > 134 ? F(15, true) : F(19, true);   // nome lungo: carattere piu' piccolo
+    textSh(fitText(st.names[i] || '---', nf, 134), x + 72, y0 + 106 + oy, nf, ok ? C.txt : C.dim, 'center');
     const bands = st.map.map((v, b) => v === i + 1 ? BANDN[b].slice(0, -1) : null).filter(Boolean).join(' ');
-    text(fitText(bands, F(12), 136), x + 72, 194, F(12), on ? C.txt : C.dim, 'center');
+    text(fitText(bands, F(12), 136), x + 72, y0 + 131 + oy, F(12), on ? C.txt : C.dim, 'center');
     if (pr && Date.now() - antHoldT >= 1500) { antHoldDone = true; renameDialog(i + 1, st.names[i]); }
     hit(x, 64, 144, 150, { id: 'at' + i, onDown: () => { antHold = i; antHoldT = Date.now(); antHoldDone = false; },
       onUp: () => { const was = antHold; antHold = -1; if (was >= 0 && !antHoldDone) antSelect(was + 1); antHoldDone = false; } });
   }
   for (let k = 0; k < 2; k++) {
     const sel = ok && (k === 0 ? st.auto : !st.auto), x = 24 + k * 188;
-    rr(x + .5, 226.5, 179, 55, 10, sel ? C.amber : C.btn, C.grid);
-    text(k ? 'MANUAL' : 'AUTO', x + 90, 254, F(20, true), sel ? C.bg : C.txt, 'center');
+    const cy = btn3d(x, 226, 180, 56, 10, sel ? C.amber : C.btn, isDown('am' + k));
+    textSh(k ? 'MANUAL' : 'AUTO', x + 90, cy, F(20, true), sel ? C.bg : C.txt, 'center', !sel);
     hit(x, 226, 180, 56, { id: 'am' + k, onClick: async () => { if (!(await antCmd('/api/mode?auto=' + (k ? 0 : 1))).ok) { } } });
   }
   let f = '';
@@ -692,7 +985,8 @@ function drawAnt() {
   text('AUTO: antenna for each band  (tap a band to change it)', 24, 302, F(14), C.dim);
   for (let i = 0; i < 11; i++) {
     const x = 24 + i * 68, cur = ok && st.band === i, v = st.map[i];
-    rr(x + .5, 318.5, 61, 65, 8, v ? C.btnb : C.panel, cur ? C.amber : C.grid, cur ? 2.5 : 1);
+    if (v) btn3d(x, 318, 62, 66, 8, C.btnb, isDown('ab' + i)); else well(x, 318, 62, 66, 8, C.panel);   // senza antenna: incassata
+    if (cur) rr(x + 1.5, 319.5, 59, 60, 7, null, C.amber, 2.5);
     text(BANDN[i], x + 31, 336, F(14, true), cur ? C.amber : C.dim, 'center');
     text(v ? String(v) : '-', x + 31, 364, F(20, true), v ? C.txt : C.dim, 'center');
     hit(x, 318, 62, 66, { id: 'ab' + i, onClick: () => { if (!ok) { say('Antenna switch not connected'); return; } antCmd('/api/map?band=' + i + '&ant=' + ((v + 1) % 6)); } });
