@@ -168,3 +168,8 @@ The code in this project was written with **Claude**, Anthropic's AI model, unde
 Built with [LovyanGFX](https://github.com/lovyan03/LovyanGFX). DXCC data from [country-files.com](https://www.country-files.com/).
 
 73 de **IU6CWS** – Damian
+## Support
+If you find this software useful, you can support its open-source development with a voluntary tip (no goods or services are provided in exchange):
+
+[![Support IU6CWS on Ko-fi](https://shields.io)](https://ko-fi.com/iu6cws)
+
