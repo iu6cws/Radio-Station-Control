@@ -161,6 +161,15 @@ On first boot go to **SETUP** and enter: WiFi network and password, your locator
 ## AI-written code
 The code in this project was written with **Claude**, Anthropic's AI model, under the direction of IU6CWS, who designed the panel, defined the requirements and tested everything on the real station. Please review it before use, especially the parts that drive the rotator and the amplifier.
 
+## Author
+
+Damian, **IU6CWS** – Cupello (JN72ib), Italy. 73!
+
+- 🌐 QRZ.com: [qrz.com/db/IU6CWS](https://www.qrz.com/db/IU6CWS)
+- ▶️ YouTube: [Radio Station IU6CWS](https://www.youtube.com/@RadioStationIU6CWS)
+- 💻 GitHub: [github.com/iu6cws](https://github.com/iu6cws)
+- ☕ Ko-fi: [ko-fi.com/iu6cws](https://ko-fi.com/iu6cws)
+
 ## License
 PolyForm Noncommercial 1.0.0 – free for personal, amateur radio and other non-commercial use; commercial use only with the author's written permission. See [LICENSE](LICENSE) and [NOTICE.md](NOTICE.md).
 
@@ -171,5 +180,5 @@ Built with [LovyanGFX](https://github.com/lovyan03/LovyanGFX). DXCC data from [c
 ## Support
 If you find this software useful, you can support its development with a voluntary tip (no goods or services are provided in exchange):
 
-[![Support IU6CWS on Ko-fi](https://shields.io)](https://ko-fi.com/iu6cws)
+[![Support IU6CWS on Ko-fi](https://img.shields.io/badge/Ko--fi-Support%20IU6CWS-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/iu6cws)
 
