@@ -162,14 +162,14 @@ On first boot go to **SETUP** and enter: WiFi network and password, your locator
 The code in this project was written with **Claude**, Anthropic's AI model, under the direction of IU6CWS, who designed the panel, defined the requirements and tested everything on the real station. Please review it before use, especially the parts that drive the rotator and the amplifier.
 
 ## License
-[MIT](LICENSE) – free to use, modify and share, with no warranty.
+PolyForm Noncommercial 1.0.0 – free for personal, amateur radio and other non-commercial use; commercial use only with the author's written permission. See [LICENSE](LICENSE) and [NOTICE.md](NOTICE.md).
 
 ## Credits
 Built with [LovyanGFX](https://github.com/lovyan03/LovyanGFX). DXCC data from [country-files.com](https://www.country-files.com/).
 
 73 de **IU6CWS** – Damian
 ## Support
-If you find this software useful, you can support its open-source development with a voluntary tip (no goods or services are provided in exchange):
+If you find this software useful, you can support its development with a voluntary tip (no goods or services are provided in exchange):
 
 [![Support IU6CWS on Ko-fi](https://shields.io)](https://ko-fi.com/iu6cws)
 

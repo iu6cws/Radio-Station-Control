@@ -35,6 +35,6 @@ Band indexes: 0=160M 1=80M 2=60M 3=40M 4=30M 5=20M 6=17M 7=15M 8=12M 9=10M 10=6M
 
 Setup notes in Italian: [LEGGIMI.txt](LEGGIMI.txt).
 
-The code was written with **Claude** (Anthropic) under the direction of IU6CWS. MIT license.
+The code was written with **Claude** (Anthropic) under the direction of IU6CWS. License: PolyForm Noncommercial 1.0.0, see [LICENSE](../LICENSE) and [NOTICE.md](../NOTICE.md).
 
 73 de **IU6CWS** – Damian
