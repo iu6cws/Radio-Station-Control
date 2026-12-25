@@ -583,6 +583,13 @@ function drawInfo(x0, y0) {
 // ------------------------------------------------------------------ pagina CLOCK
 const GIORNI = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
 const p2 = n => String(n).padStart(2, '0');
+// pulsante giallo "Buy me a Coffee": apre la pagina Ko-fi di IU6CWS nel browser
+function openKofi() { api('/api/kofi', {}); }
+function coffeeButton(x, y, w, h) {
+  const pr = isDown('kofi'), cy = btn3d(x, y, w, h, 18, '#ffdd00', pr);
+  text('\u2615 Buy me a Coffee', x + w / 2, cy, F(16, true), '#000000', 'center');
+  hit(x, y, w, h, { id: 'kofi', onClick: openKofi });
+}
 function drawClock() {
   ctx.fillStyle = C.bg; ctx.fillRect(0, 0, W, H);
   text(cfg.call, 24, 36, F(40, true), C.amber, 'left');
@@ -601,6 +608,7 @@ function drawClock() {
   const az = curAz();
   text(az == null ? 'ANTENNA ---' : 'ANTENNA ' + Math.round(az % 360) % 360 + ' deg', 772, 442, F(28), az == null ? C.dim : C.beam, 'right');
   text('Time from this Mac', 24, 442, F(20), C.dim);
+  coffeeButton(236, 424, 196, 38);
 }
 
 // ------------------------------------------------------------------ pagina DX cluster
@@ -1070,13 +1078,14 @@ function setupDialog() {
     '<div><label>Rotor port (rotctld)</label><input type="number" id="sRp" value="' + cfg.rot_port + '"></div>' +
     '<div><label>Antenna switch IP</label><input type="text" id="sAnt" value="' + esc(cfg.ant_ip) + '"></div></div>' +
     '<label class="chk"><input type="checkbox" id="sNot"' + (cfg.notify ? ' checked' : '') + '> macOS notification for every NEW DXCC</label>' +
-    '<small>Cluster port ' + cfg.cx_port + ', amplifier port ' + cfg.amp_port + '. MONITOR and TX LOCK are on the TAURUS page (MORE).</small>', async () => {
+    '<small>Cluster port ' + cfg.cx_port + ', amplifier port ' + cfg.amp_port + '. MONITOR and TX LOCK are on the TAURUS page (MORE).</small><button type="button" class="coffee" id="sKofi">\u2615 Buy me a Coffee</button>', async () => {
     const loc = val('sLoc').toUpperCase();
     if (!locToLL(loc)) { alertBox('Locator not valid (example JN72ib)'); return false; }
     await setCfg({ call: val('sCall').toUpperCase() || 'IU6CWS', name: val('sName').toUpperCase(), locator: loc, host: val('sHost') || '127.0.0.1',
       rot_port: parseInt(val('sRp')) || 4533, ant_ip: val('sAnt'), notify: document.getElementById('sNot').checked });
     mapKey = ''; tgt = null;
   });
+  document.getElementById('sKofi').onclick = openKofi;
 }
 // SETUP della pagina METER: luminosita' della finestra (tutte le pagine), come sul display
 function applyBright(v) { cv.style.filter = v >= 100 ? '' : 'brightness(' + v / 100 + ')'; }

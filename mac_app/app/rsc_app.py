@@ -606,7 +606,13 @@ class H(BaseHTTPRequestHandler):
             with lock:
                 state["banner"] = None
             return self.send(200, {"ok": True})
+        if self.path == "/api/kofi":          # pagina "Buy me a Coffee" di IU6CWS, nel browser
+            import webbrowser
+            return self.send(200, {"ok": bool(webbrowser.open(KOFI_URL))})
         self.send(404, {"ok": False})
+
+
+KOFI_URL = "https://ko-fi.com/iu6cws"
 
 
 def already_running():
