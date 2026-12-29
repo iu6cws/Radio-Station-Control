@@ -516,6 +516,24 @@ inline void dial(Canvas &cv, int cx, int cy, int R) {
   }
 }
 
+// arco rosso sul bordo della mappa, da N (0) a E (90): rotore in OVERLAP (oltre 360 gradi)
+static const int OV_W = 9;         // spessore in pixel
+inline void overlapArc(Canvas &cv, int cx, int cy, int R) {
+  float re = R + 0.5f, ri = R + 0.5f - OV_W;
+  int xa = cx, xb = cx + R + 1, ya = cy - R - 1, yb = cy;
+  if (xa < cv.x0) xa = cv.x0;
+  if (xb > cv.x1) xb = cv.x1;
+  if (ya < cv.y0) ya = cv.y0;
+  if (yb > cv.y1) yb = cv.y1;
+  for (int y = ya; y <= yb; y++) for (int x = xa; x <= xb; x++) {
+    int q = (x - cx) * (x - cx) + (y - cy) * (y - cy);
+    if (q < (ri - 1) * (ri - 1) || q > (re + 1) * (re + 1)) continue;
+    float d = sqrtf((float)q);
+    float a = clampf(d - ri + 0.5f, 0, 1) * clampf(re - d + 0.5f, 0, 1);
+    if (a > 0) cv.blend(x, y, 255, 40, 40, a);
+  }
+}
+
 // punto con alone (paesi e spot del cluster)
 inline void dot(Canvas &cv, float x, float y, float rad, float r, float g, float b) {
   disc(cv, x + 0.8f, y + 1.2f, rad + 0.6f, 0, 0, 0, 0.55f);
