@@ -22,7 +22,7 @@ QTH: Cupello, Italy – locator **JN72ib**.
 *Screenshots of the current pages, rendered at 800×480 by the Mac app with test data (same layout as the display).*
 
 ### MAP – antenna rotator
-Azimuthal equidistant map centred on the locator entered in SETUP, with DXCC prefixes and the live antenna heading.
+Azimuthal equidistant map centred on the locator entered in SETUP, with DXCC prefixes and the live antenna heading. A red arc from N to E appears while the rotator is in OVERLAP (beyond 360°).
 Tap anywhere on the map (a country, a cluster spot or any point) to choose a target, then **ROTATE**. Also: CW/CCW jog, STOP, short path / long path, direct entry in degrees, rotation speed, and a **HOME** position (short tap = go home, hold 3 s = store the current heading). The small corner badge shows the amplifier state (AMP READY / ON AIR) and rotation can be locked while transmitting.
 
 ### CLOCK
@@ -62,7 +62,7 @@ Orange backlit vintage-style dials with a red needle, SWR scale green 1–2 / ye
 ### ANT – antenna switch
 Controls the 5-output antenna switch (separate project `Antenna_Switch_IU6CWS`) (LilyGO TTGO T-Display ESP32 + relays) over WiFi:
 tap an antenna to select it, hold it 1.5 s to rename it (YAGI, QUAD, VERTICAL…), AUTO / MANUAL, and a band → antenna table (160M–6M).
-In AUTO the switch follows the radio frequency broadcast by MacLoggerDX (N1MM UDP). While the amplifier is ON AIR the panel tells the switch, which holds any change until TX ends.
+In AUTO the switch follows the radio frequency, from N1MM UDP messages (port 12060: MacLoggerDX, N1MM Logger+) or from a Hamlib `rigctld` on Mac, Windows or Linux: choose it in ANT > SETUP, where the received frequency is also shown. While the amplifier is ON AIR the panel tells the switch, which holds any change until TX ends.
 
 ![Antenna switch page](docs/images/ant.jpg)
 
