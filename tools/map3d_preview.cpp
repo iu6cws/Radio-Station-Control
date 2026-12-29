@@ -27,7 +27,8 @@ int main(int argc, char **argv) {
   for (int i = 0; i < DXCC_N; i++) if (DXCC[i].label) { float x, y; m3d::project(DXCC[i].lat / 100.0, DXCC[i].lon / 100.0, lat0, lon0, CX, CY, R, x, y); m3d::dot(cv, x, y, 2.2f, 255, 180, 40); printf("%s %.0f %.0f\n", DXCC[i].pfx, x, y); }
   // overlay
   m3d::target(cv, CX, CY, R, tg, true, CX + 0.45f * R * sinf(tg * m3d::DEG), CY - 0.45f * R * cosf(tg * m3d::DEG));
-  m3d::needle(cv, CX, CY, R, az);
+  if (az > 360) m3d::overlapArc(cv, CX, CY, R);
+  m3d::needle(cv, CX, CY, R, fmodf(az, 360));
   FILE *f = fopen(argv[1], "wb");
   fprintf(f, "P6 %d %d 255\n", W, H);
   for (int i = 0; i < W * H; i++) {
