@@ -511,6 +511,8 @@ static void boxUnion(Box &b, const Box &o) {
   boxAdd(b, o.x0, o.y0); boxAdd(b, o.x1, o.y1);
 }
 
+static bool rotOverlap() { return !isnan(dispAz) && dispAz > 360; }   // oltre 360: secondo passaggio su 0-90
+
 static Box overlayBox() {
   float curAz = dispAz;
   Box b = {0, 0, -1, -1};
@@ -563,6 +565,7 @@ static void mapCompose(Box r) {
       frame.setTextColor(c); frame.drawString(d.call, d.x + 9, d.y);
     }
   }
+  if (rotOverlap()) m3d::overlapArc(cvFrame, MAP_CX, MAP_CY, MAP_R);
   if (!isnan(tgtBear)) m3d::target(cvFrame, MAP_CX, MAP_CY, MAP_R, tgtBear, tgtX >= 0 && !tgtLP, tgtX + 0.5f, tgtY + 0.5f);
   if (!isnan(curAz)) m3d::needle(cvFrame, MAP_CX, MAP_CY, MAP_R, fmodf(curAz, 360), MAP_BEAM_FAN);
   frame.clearClipRect();
@@ -576,6 +579,11 @@ static void drawMapArea() {
   Box nb = overlayBox();
   Box r = prevOv;
   boxUnion(r, nb);
+  static bool prevOvl = false;   // l'arco e' fermo: si ridisegna solo quando compare o scompare
+  if (rotOverlap() != prevOvl) {
+    prevOvl = !prevOvl;
+    boxAdd(r, MAP_CX, MAP_CY - MAP_R - 2); boxAdd(r, MAP_CX + MAP_R + 2, MAP_CY);
+  }
   if (mapFull) r = {0, 0, PX - 1, 479};
   prevOv = nb;
   mapFull = false;
@@ -2257,8 +2265,10 @@ static void bandsScreen() {
 // In AUTO l'antenna la sceglie il commutatore stesso dalla frequenza che MacLoggerDX trasmette in rete.
 // Quando l'amplificatore TAURUS e' in ON AIR il display lo segnala al commutatore (/api/tx), che non commuta in trasmissione.
 static const int ANT_N = 5, ANT_NB = 11;   // 5 antenne, bande da 160M a 6M (i primi 11 nomi di BANDN)
-struct AntState { int ant, autoM, pending, tx, band; uint32_t freq; String radio; String name[ANT_N]; uint8_t map[ANT_NB]; };
-static AntState an = {1, 1, 0, 0, -1, 0, "", {"", "", "", "", ""}, {0}};
+struct AntState { int ant, autoM, pending, tx, band; uint32_t freq; String radio; String name[ANT_N]; uint8_t map[ANT_NB];
+  int src = -1, rigPort = 4532, rigLink = 0; String rigHost; };   // src: 0 messaggi UDP N1MM, 1 rigctld, -1 commutatore da aggiornare
+static AntState antStart() { AntState a; a.ant = a.autoM = 1; a.pending = a.tx = 0; a.band = -1; a.freq = 0; memset(a.map, 0, sizeof a.map); return a; }
+static AntState an = antStart();
 static uint8_t antLink = 5;        // 0 commutatore non raggiungibile, 2 collegato, 5 non ancora interrogato
 static bool antSeen = false;       // il commutatore ha risposto almeno una volta da quando il display e' acceso
 static uint32_t antOkAt = 0, antNext = 0, antWait = 3000;
@@ -2329,6 +2339,10 @@ static bool antParse(const String &b) {
     else if (k == "freq") an.freq = strtoul(v.c_str(), nullptr, 10);
     else if (k == "band") an.band = v.toInt();
     else if (k == "radio") an.radio = v;
+    else if (k == "fsrc") an.src = v.toInt();
+    else if (k == "righ") an.rigHost = v;
+    else if (k == "rigp") an.rigPort = v.toInt();
+    else if (k == "rigl") an.rigLink = v.toInt();
     else if (k.length() == 2 && k[0] == 'n' && k[1] >= '1' && k[1] <= '5') an.name[k[1] - '1'] = v;
     else if (k == "map") {
       int i = 0, a = 0;
@@ -2599,56 +2613,110 @@ static void brightnessScreen() {
   }
 }
 
+// riga di stato del SETUP: collegamento e frequenza che il commutatore sta ricevendo
+static void antSetupStatus(const String &err) {
+  String l1, l2;
+  uint16_t c1 = C_TXT, c2 = C_TXT;
+  if (antLink != 2) { l1 = "Switch not connected"; c1 = C_RED; }
+  else l1 = "Switch connected";
+  if (err.length()) { l2 = err; c2 = C_RED; }
+  else if (antLink == 2) {
+    if (an.freq) l2 = "Frequency: " + String(an.freq / 1e6, 3) + " MHz" + (an.band >= 0 && an.band < ANT_NB ? String("  ") + BANDN[an.band] : String(""));
+    else { l2 = an.src == 1 && !an.rigLink ? "rigctld not responding" : "No frequency received"; c2 = C_AMBER; }
+  }
+  lcd.fillRect(16, 404, 376, 64, C_BG);
+  lcd.setTextDatum(textdatum_t::top_left);
+  lcd.setFont(&fonts::FreeSans9pt7b);
+  lcd.setTextColor(c1); lcd.drawString(l1, 20, 410);
+  lcd.setTextColor(c2); lcd.drawString(l2, 20, 438);
+}
+
 static void antSetupScreen() {
   FullScreen fs;
-  String ip = cfgAntIp, nm[ANT_N];
-  for (int i = 0; i < ANT_N; i++) nm[i] = an.name[i];
+  static const int Y0 = 46, DY = 44, H = 38;
+  String ip = cfgAntIp, nm[ANT_N], host, port, err;
+  bool edited[ANT_N] = {}, srcEdited = false;   // si manda solo cio' che e' cambiato qui: con NO LINK i valori letti sono vuoti
+  int src = 0;
+  auto leggi = [&]() {     // valori del commutatore, senza toccare quelli modificati
+    for (int i = 0; i < ANT_N; i++) if (!edited[i]) nm[i] = an.name[i];
+    if (!srcEdited) { src = an.src == 1 ? 1 : 0; host = an.rigHost; port = String(an.rigPort); }
+  };
+  leggi();
   while (true) {
     lcd.fillScreen(C_BG);
     lcd.setFont(&fonts::FreeSansBold12pt7b);
     lcd.setTextDatum(textdatum_t::top_left);
     lcd.setTextColor(C_TXT);
-    lcd.drawString("ANTENNA SWITCH SETUP", 20, 14);
-    for (int i = 0; i < 6; i++) {
-      int y = 54 + i * 56;
-      lcd.setFont(&fonts::FreeSans12pt7b);
+    lcd.drawString("ANTENNA SWITCH SETUP", 20, 12);
+    lcd.setFont(&fonts::FreeSans12pt7b);
+    for (int i = 0; i < 8; i++) {
+      int y = Y0 + i * DY;
       lcd.setTextColor(C_DIM);
-      lcd.drawString(i == 0 ? String("Switch IP") : "Antenna " + String(i), 20, y + 12);
-      ui3d::well(lcd, 220, y, 400, 48, 6, C_PANEL, C_BG);
-      lcd.setTextColor(C_TXT);
-      lcd.drawString(i == 0 ? ip : nm[i - 1], 234, y + 12);
+      lcd.drawString(i == 0 ? String("Switch IP") : i <= ANT_N ? "Antenna " + String(i) : i == 6 ? String("Frequency from") : String("rigctld IP / port"), 20, y + 8);
+      if (i == 6) ui3d::button(lcd, 220, y, 400, H, 6, C_BTN, C_BG);
+      else ui3d::well(lcd, 220, y, i == 7 ? 270 : 400, H, 6, C_PANEL, C_BG);
+      if (i == 7) ui3d::well(lcd, 500, y, 120, H, 6, C_PANEL, C_BG);
+      lcd.setTextColor(i == 7 && !src ? C_DIM : C_TXT);
+      if (i == 7) { lcd.drawString(host.length() ? host : String("---"), 234, y + 8); lcd.drawString(port, 514, y + 8); }
+      else lcd.drawString(i == 0 ? ip : i <= ANT_N ? nm[i - 1] : an.src < 0 && antLink == 2 ? String("update the switch first") : src ? String("rigctld (Hamlib)") : String("N1MM UDP, port 12060"), 234, y + 8);
     }
     lcd.setFont(&fonts::FreeSansBold9pt7b);
+    lcd.setTextColor(C_TXT);
     lcd.setTextDatum(textdatum_t::middle_center);
     ui3d::button(lcd, 400, 404, 180, 60, 8, C_GREEN, C_BG);
     lcd.drawString("SAVE", 490, 434);
     ui3d::button(lcd, 600, 404, 180, 60, 8, C_RED, C_BG);
     lcd.drawString("CANCEL", 690, 434);
-    lcd.setTextDatum(textdatum_t::top_left);
-    lcd.setFont(&fonts::Font2);
-    lcd.setTextColor(C_DIM);
-    lcd.drawString("Names are saved in the switch.", 20, 404);
-    lcd.drawString("IP: see the router (antenna-switch).", 20, 424);
-    lcd.drawString(antLink == 2 ? "Switch connected" : "Switch not connected", 20, 448);
+    antSetupStatus(err);
 
-    int tx, ty; waitTap(tx, ty);
+    // attende il tocco; intanto aggiorna la frequenza ricevuta ogni 2 s
+    int tx, ty;
+    bool ridisegna = false;
+    waitRelease();
+    uint32_t t = millis();
+    while (!touchRaw(tx, ty)) {
+      if (millis() - t > 2000) {
+        uint8_t prima = antLink;
+        int primaSrc = an.src;
+        antPoll();
+        t = millis();
+        if (antLink != prima || an.src != primaSrc) { leggi(); ridisegna = true; break; }
+        antSetupStatus(err);
+      }
+      delay(10);
+    }
+    if (ridisegna) continue;
+    waitRelease();
+    err = "";
     if (ty >= 404 && ty < 464 && tx >= 600) return;
     if (ty >= 404 && ty < 464 && tx >= 400 && tx < 580) {
-      ip.trim();
+      ip.trim(); host.trim();
+      int p = port.toInt();
+      if (srcEdited && src && !host.length()) { err = "Enter the rigctld IP address"; continue; }
+      if (srcEdited && (p < 1 || p > 65535)) { err = "Port: 1 to 65535"; continue; }
       bool ipChanged = ip != cfgAntIp;
       if (ipChanged) { cfgAntIp = ip; saveCfg(); antLink = 5; antWait = 3000; }
       antPoll();
-      if (antLink != 2) { if (ipChanged) say("Switch " + cfgAntIp + " not responding"); return; }
-      for (int i = 0; i < ANT_N; i++) if (nm[i] != an.name[i]) antSetName(i + 1, nm[i]);
+      if (antLink != 2) { say("Switch " + cfgAntIp + " not responding"); return; }
+      for (int i = 0; i < ANT_N; i++) if (edited[i] && nm[i] != an.name[i]) antSetName(i + 1, nm[i]);
+      if (srcEdited) {
+        if (an.src < 0) say("Update the switch firmware first");
+        else if (!antCmd("/api/rig?on=" + String(src) + "&host=" + urlEnc(host) + "&port=" + String(p))) say("Antenna switch not responding");
+      }
       return;
     }
-    for (int i = 0; i < 6; i++) {
-      int y = 54 + i * 56;
-      if (tx >= 220 && tx < 620 && ty >= y && ty < y + 48) {
-        if (i == 0) editText("IP of the antenna switch (e.g. 192.168.1.40)", ip, 2);
-        else editText(("Name of antenna " + String(i)).c_str(), nm[i - 1], 1);
-      }
-    }
+    int i = (ty - Y0) / DY;
+    if (ty < Y0 || i > 7 || (ty - Y0) % DY >= H || tx < 220 || tx >= 620) continue;
+    if (i == 0) editText("IP of the antenna switch (e.g. 192.168.1.40)", ip, 2);
+    else if (i <= ANT_N) {
+      String prima = nm[i - 1];
+      editText(("Name of antenna " + String(i)).c_str(), nm[i - 1], 1);
+      if (nm[i - 1] != prima) edited[i - 1] = true;
+    } else if (antLink == 2 && an.src >= 0) {
+      if (i == 6) { src = !src; srcEdited = true; }
+      else if (tx < 490) { String prima = host; editText("IP of the computer running rigctld", host, 2); if (host != prima) srcEdited = true; }
+      else if (tx >= 500) { String prima = port; editText("rigctld TCP port (usually 4532)", port, 2); if (port != prima) srcEdited = true; }
+    } else err = antLink == 2 ? "Update the switch firmware first" : "Connect the switch first";
   }
 }
 
