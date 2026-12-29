@@ -3,9 +3,11 @@
 //
 // Cosa fa:
 //  - comanda 5 relè (uno solo acceso alla volta, prima spegne tutti e poi accende quello nuovo)
-//  - sul display mostra solo "ANTENNA x" (verde = AUTO, ambra = MANUAL)
+//  - sul display mostra "ANTENNA x" (verde = AUTO, ambra = MANUAL) e sotto l'indirizzo IP in rete
 //  - in AUTO sceglie l'antenna dalla banda: ascolta i messaggi RadioInfo che MacLoggerDX
 //    trasmette in rete sulla porta UDP 12060 (casella "N1MM UDP" nelle Station Prefs)
+//  - oppure legge frequenza e trasmissione da un rigctld (Hamlib) su Mac, Windows o Linux:
+//    si sceglie nel SETUP della pagina ANT o nella pagina web; allora i messaggi UDP vengono ignorati
 //  - si comanda dalla pagina ANT del pannello Radio Station Control IU6CWS e da qualunque
 //    browser: http://antenna-switch.local  (oppure l'indirizzo IP)
 //  - non commuta mai mentre si trasmette: la commutazione resta in attesa e parte a fine TX
@@ -23,6 +25,7 @@
 
 #define LGFX_USE_V1
 #include <LovyanGFX.hpp>
+#include "rig.h"
 
 // ------------------------------------------------------------------ hardware
 static const int NUM_ANT = 5;
@@ -127,6 +130,11 @@ static bool udpTx = false;                 // IsTransmitting nel RadioInfo
 static bool remTx = false;                 // trasmissione segnalata dal pannello (amplificatore TAURUS in ON AIR)
 static uint32_t remTxAt = 0;
 static bool apMode = false;
+// Quanto resta valido "in trasmissione" dopo l'ultimo messaggio. N1MM+ ripete ogni ~10 s, MacLoggerDX ogni ~5 s.
+static const uint32_t TX_HOLD_MS = 15000;
+static bool rigOn = false;         // sorgente della frequenza: false = messaggi UDP N1MM, true = rigctld
+static String rigHost;             // indirizzo di rigctld
+static uint16_t rigPort = 4532;
 
 static String cleanName(String s) {
   String o;
@@ -147,6 +155,9 @@ static void loadCfg() {
   const char *def[NUM_ANT] = {"YAGI", "QUAD", "VERTICAL", "DIPOLE", "LOOP"};
   for (int i = 0; i < NUM_ANT; i++) antName[i] = prefs.getString(("n" + String(i + 1)).c_str(), def[i]);
   if (prefs.getBytes("map", bandMap, NBAND) != (size_t)NBAND) memset(bandMap, 0, NBAND);
+  rigOn = prefs.getBool("rigon", false);
+  rigHost = prefs.getString("righ", "");
+  rigPort = prefs.getUShort("rigp", 4532);
   prefs.end();
   if (curAnt < 1 || curAnt > NUM_ANT) curAnt = 1;
 }
@@ -166,6 +177,13 @@ static void saveMap() {
   prefs.putBytes("map", bandMap, NBAND);
   prefs.end();
 }
+static void saveRig() {
+  prefs.begin("antsw", false);
+  prefs.putBool("rigon", rigOn);
+  prefs.putString("righ", rigHost);
+  prefs.putUShort("rigp", rigPort);
+  prefs.end();
+}
 static void saveWifi() {
   prefs.begin("antsw", false);
   prefs.putString("ssid", cfgSsid);
@@ -182,12 +200,41 @@ static bool hwTx() {
 static bool isTx() {
   uint32_t now = millis();
   if (hwTx()) return true;
-  if (udpTx && now - freqAt < 7000) return true;        // MacLoggerDX manda il RadioInfo ogni ~5 s
+  if (udpTx && now - freqAt < TX_HOLD_MS) return true;
   if (remTx && now - remTxAt < 2500) return true;       // il pannello lo ripete ogni secondo
   return false;
 }
 
 // ------------------------------------------------------------------ display
+// riga in basso: indirizzo IP con cui il commutatore e' in rete, oppure stato del WiFi
+static String netShown;            // testo ora sul display
+
+static String netText() {
+  if (WiFi.status() == WL_CONNECTED) {
+    IPAddress ip = WiFi.localIP();
+    if (ip != IPAddress(0, 0, 0, 0)) return "IP " + ip.toString();
+  }
+  return "NO WIFI";
+}
+
+static void drawNet() {
+  netShown = netText();
+  bool ok = netShown.startsWith("IP ");
+  lcd.fillRect(0, 98, 240, 37, TFT_BLACK);
+  lcd.setTextDatum(textdatum_t::middle_center);
+  lcd.setFont(&fonts::Font4);
+  lcd.setTextColor(ok ? (uint16_t)TFT_WHITE : lcd.color565(255, 80, 80));
+  lcd.drawString(netShown, 120, 116);
+}
+
+// ridisegna la riga solo quando l'indirizzo o lo stato del WiFi cambia
+static void netLoop() {
+  static uint32_t t = 0;
+  if (millis() - t < 500) return;
+  t = millis();
+  if (netText() != netShown) drawNet();
+}
+
 static void drawScreen() {
   lcd.fillScreen(TFT_BLACK);
   lcd.setTextDatum(textdatum_t::middle_center);
@@ -204,7 +251,8 @@ static void drawScreen() {
   lcd.setFont(&fonts::FreeSansBold18pt7b);
   uint16_t col = autoMode ? lcd.color565(60, 220, 110) : lcd.color565(255, 180, 40);
   lcd.setTextColor(col);
-  lcd.drawString("ANTENNA " + String(curAnt), 120, 68);
+  lcd.drawString("ANTENNA " + String(curAnt), 120, 52);
+  drawNet();
 }
 
 // ------------------------------------------------------------------ relè
@@ -267,12 +315,71 @@ static String xmlTag(const char *xml, const char *tag) {
   return String(a).substring(0, b - a);
 }
 
+// ------------------------------------------------------------------ rigctld (in un task a parte: la rete lenta non blocca i tasti)
+struct RigIo {
+  WiFiClient &c;
+  bool scrivi(const char *t) { return c.connected() && c.print(t) == strlen(t); }
+  int leggi() { return c.available() ? c.read() : -1; }
+  bool vivo() { return c.connected(); }
+  uint32_t ora() { return millis(); }
+  void pausa() { delay(2); }
+};
+static SemaphoreHandle_t rigMux;
+static uint32_t rigGen = 0;                         // cambia a ogni nuova impostazione
+static struct { uint32_t hz, n, gen; bool tx; } rigNew = {0, 0, 0, false};
+static volatile int rigStato = RIG_KO;
+
+static void rigTask(void *) {
+  WiFiClient c;
+  uint32_t gen = 0xFFFFFFFF;
+  String host;
+  uint16_t port = 0;
+  while (true) {
+    xSemaphoreTake(rigMux, portMAX_DELAY);
+    if (gen != rigGen) { gen = rigGen; host = rigOn ? String(rigHost.c_str()) : String(); port = rigPort; c.stop(); rigStato = RIG_KO; }
+    xSemaphoreGive(rigMux);
+    if (!host.length() || WiFi.status() != WL_CONNECTED) { c.stop(); rigStato = RIG_KO; delay(300); continue; }
+    if (!c.connected() && !c.connect(host.c_str(), port, 2000)) { rigStato = RIG_KO; delay(3000); continue; }
+    RigIo io{c};
+    uint32_t hz = 0;
+    bool tx = false;
+    RigEsito e = rigLeggi(io, hz, tx);
+    if (e == RIG_KO) { c.stop(); rigStato = RIG_KO; delay(1000); continue; }   // si ricollega: niente risposte sfasate
+    xSemaphoreTake(rigMux, portMAX_DELAY);
+    if (gen == rigGen) { rigNew.hz = hz; rigNew.tx = tx; rigNew.gen = gen; rigNew.n++; rigStato = e; }
+    xSemaphoreGive(rigMux);
+    delay(300);
+  }
+}
+
+static void rigLoop() {
+  static uint32_t visto = 0;
+  uint32_t hz = 0;
+  bool tx = false, nuovo = false;
+  xSemaphoreTake(rigMux, portMAX_DELAY);
+  if (rigNew.n != visto) { visto = rigNew.n; nuovo = rigNew.gen == rigGen; hz = rigNew.hz; tx = rigNew.tx; }
+  xSemaphoreGive(rigMux);
+  if (nuovo) onFrequency(hz, tx, "rigctld");
+}
+
+static void setRig(bool on, String h, int p) {
+  String o;
+  for (unsigned i = 0; i < h.length() && o.length() < 60; i++) if (isalnum((unsigned char)h[i]) || h[i] == '.' || h[i] == '-') o += h[i];
+  if (p < 1 || p > 65535) p = 4532;
+  xSemaphoreTake(rigMux, portMAX_DELAY);
+  if (!o.length()) on = false;
+  bool diverso = on != rigOn || o != rigHost || p != rigPort;
+  if (diverso) { rigOn = on; rigHost = o; rigPort = p; rigGen++; }
+  xSemaphoreGive(rigMux);
+  if (diverso) saveRig();
+}
+
 static void udpLoop() {
   static char buf[2048];
   int n = udp.parsePacket();
   if (n <= 0) return;
   int len = udp.read(buf, sizeof(buf) - 1);
-  if (len <= 0) return;
+  if (len <= 0 || rigOn) return;   // con rigctld scelto vale solo quello
   buf[len] = 0;
   if (!strstr(buf, "<RadioInfo")) return;
   String f = xmlTag(buf, "Freq");      // decine di Hz (1420000 = 14.200 MHz)
@@ -297,6 +404,7 @@ static String jsonStatus() {
   j += ",\"freq\":" + String(fresh ? freqHz : 0);
   j += ",\"band\":\"" + String(fresh && curBand >= 0 ? BANDS[curBand].name : "") + "\"";
   j += ",\"radio\":\"" + cleanName(radioName) + "\"";
+  j += ",\"rig\":{\"on\":" + String(rigOn ? "true" : "false") + ",\"host\":\"" + rigHost + "\",\"port\":" + String(rigPort) + ",\"link\":" + String((int)rigStato) + "}";
   j += ",\"names\":[";
   for (int i = 0; i < NUM_ANT; i++) j += String(i ? "," : "") + "\"" + antName[i] + "\"";
   j += "],\"bands\":[";
@@ -322,6 +430,7 @@ static String txtStatus() {
   for (int i = 0; i < NUM_ANT; i++) s += "n" + String(i + 1) + "=" + antName[i] + "\n";
   s += "map=";
   for (int i = 0; i < NBAND; i++) s += String(i ? "," : "") + String(bandMap[i]);
+  s += "\nfsrc=" + String(rigOn ? 1 : 0) + "\nrigh=" + rigHost + "\nrigp=" + String(rigPort) + "\nrigl=" + String((int)rigStato);
   s += "\nend=1\n";
   return s;
 }
@@ -367,11 +476,13 @@ small{color:var(--dim)}
 <main>
 <div class="ants" id="ants"></div>
 <div class="row"><button id="bA">AUTO</button><button id="bM">MANUAL</button><span id="tx">ON AIR - switching on hold</span></div>
-<h2>AUTO: antenna for each band (frequency from MacLoggerDX)</h2>
+<h2>AUTO: antenna for each band (frequency from rigctld or N1MM UDP)</h2>
 <div class="map" id="map"></div>
 <h2>ANTENNA NAMES</h2>
 <div class="names" id="names"></div>
 <div class="row"><button id="bS">SAVE NAMES</button><small>IU6CWS antenna switch</small></div>
+<h2>FREQUENCY SOURCE</h2>
+<div class="row"><select id="rO"><option value="0">N1MM UDP (port 12060)</option><option value="1">rigctld (Hamlib)</option></select><input id="rH" maxlength="60" placeholder="IP address"><input id="rP" type="number" min="1" max="65535" style="width:90px"><button id="bR">SAVE</button><small id="rS"></small></div>
 </main>
 <script>
 let S=null,built=false;
@@ -384,6 +495,8 @@ function build(){
  S.bands.forEach((b,i)=>{m+=`<div id="m${i}"><span>${b}</span><select id="s${i}" onchange="api('/api/map?band=${i}&ant='+this.value)"></select></div>`});
  $('ants').innerHTML=a;$('map').innerHTML=m;$('names').innerHTML=n;
  for(let i=1;i<=5;i++)$('n'+i).value=S.names[i-1];
+ $('rO').value=S.rig.on?1:0;$('rH').value=S.rig.host;$('rP').value=S.rig.port;
+ $('bR').onclick=()=>api('/api/rig?on='+$('rO').value+'&host='+encodeURIComponent($('rH').value.trim())+'&port='+$('rP').value);
  built=true;
 }
 function draw(){
@@ -401,6 +514,7 @@ function draw(){
   $('m'+i).className=(S.band==b)?'cur':'';});
  $('bA').className=S.auto?'sel':'';$('bM').className=S.auto?'':'sel';
  $('tx').style.display=S.tx?'inline-block':'none';
+ $('rS').textContent=!S.rig.on?(S.freq?'receiving':'no frequency'):['not responding','connected - this radio does not report TX','connected'][S.rig.link];
 }
 $('bA').onclick=()=>api('/api/mode?auto=1');
 $('bM').onclick=()=>api('/api/mode?auto=0');
@@ -470,6 +584,11 @@ static void webSetup() {
     remTxAt = millis();
     sendStatus();
   });
+  server.on("/api/rig", HTTP_GET, []() {    // on=1 rigctld, on=0 messaggi UDP
+    if (!server.hasArg("on") || !server.hasArg("host")) { sendStatus(400); return; }
+    setRig(server.arg("on") == "1", server.arg("host"), server.arg("port").toInt());
+    sendStatus();
+  });
   server.onNotFound([]() { server.send(404, "text/plain", "not found"); });
   server.begin();
 }
@@ -522,8 +641,10 @@ void setup() {
     WiFi.softAP(AP_NAME);
   }
   drawScreen();
+  rigMux = xSemaphoreCreateMutex();
   webSetup();
   udp.begin(UDP_PORT);
+  if (!apMode) xTaskCreatePinnedToCore(rigTask, "rig", 6144, nullptr, 1, nullptr, 0);
   Serial.println("Commutatore d'antenna IU6CWS pronto");
 }
 
@@ -546,7 +667,9 @@ void loop() {
       Serial.println(WiFi.localIP());
     }
     if (otaOn) ArduinoOTA.handle();
+    netLoop();
     udpLoop();
+    rigLoop();
   }
 
   // commutazione rimasta in attesa: parte appena finisce la trasmissione
