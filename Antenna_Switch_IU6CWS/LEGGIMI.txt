@@ -4,8 +4,10 @@ Radio Station Control IU6CWS e da qualunque browser. In AUTO sceglie l'antenna d
 letta da MacLoggerDX.
 
 DISPLAY DEL COMMUTATORE
-  Mostra solo  ANTENNA x
+  Mostra  ANTENNA x
     verde = AUTO     ambra = MANUAL
+  e sotto l'indirizzo IP con cui e' collegato in rete (si aggiorna da solo se cambia).
+  In rosso NO WIFI = non collegato.
   Tasto GPIO35 (di solito quello a destra, USB in basso): antenna successiva (passa in MANUAL)
   Tasto GPIO0  (di solito quello a sinistra):              AUTO <-> MANUAL
   (se ti servono al contrario scambia BTN_NEXT e BTN_MODE in src/main.cpp)
@@ -48,6 +50,13 @@ MACLOGGERDX (per il modo AUTO)
   Vale per la radio collegata in MacLoggerDX (FTDX101MP o IC-7300): il commutatore segue quella.
   La frequenza arriva ogni ~5 s: dopo un cambio banda l'antenna cambia entro qualche secondo.
 
+RIGCTLD (Hamlib), al posto dei messaggi UDP: Mac, Windows o Linux
+  Pannello: ANT > SETUP > "Frequency source" = rigctld, poi indirizzo IP del computer e porta (di solito 4532), SAVE.
+  Oppure nella pagina web del commutatore, sezione FREQUENCY SOURCE.
+  rigctld deve accettare collegamenti dalla rete (-T 0.0.0.0) e il firewall deve permetterlo.
+  "N1MM UDP" = messaggi di MacLoggerDX, ShackOne, N1MM+ sulla porta 12060.
+  Con rigctld scelto i messaggi UDP sono ignorati. Se rigctld si ferma, l'antenna resta com'e'.
+
 PAGINA ANT SUL PANNELLO (Radio Station Control)
   Nuovo pulsante ANT nella barra in alto.
   - 5 tessere: tocco = scegli antenna (passa in MANUAL); tenuta 1,5 s = cambia nome
@@ -64,7 +73,8 @@ SICUREZZA IN TRASMISSIONE
   ("On air: ANTENNA x after TX") e parte a fine trasmissione. Sa che si trasmette da:
    - filo TX su GPIO 37 (se collegato) - il piu' sicuro
    - pannello: amplificatore TAURUS in ON AIR (TAURUS > MORE > MONITOR deve essere ON)
-   - MacLoggerDX (IsTransmitting, solo ogni ~5 s)
+   - messaggi UDP di MacLoggerDX o N1MM+ (IsTransmitting; vale 15 s dall'ultimo messaggio)
+   - rigctld, se impostato e se la radio sa dire quando trasmette
   Senza il filo TX non fidarti al 100%: non cambiare antenna mentre trasmetti con l'amplificatore.
 
 AGGIORNARE VIA WIFI
@@ -78,5 +88,6 @@ COMANDI HTTP (per altri programmi)
   /api/map?band=5&ant=1          banda 20M (indice 5) -> antenna 1
   /api/name?n=1&v=YAGI           nome antenna 1
   /api/freq?hz=14205000          frequenza da un altro programma (alternativa a MacLoggerDX)
+  /api/rig?on=1&host=192.168.1.33&port=4532   frequenza da rigctld (on=0 = messaggi UDP)
   /api/tx?on=1                   in trasmissione (vale 2,5 s, va ripetuto)
   Indici bande: 0=160M 1=80M 2=60M 3=40M 4=30M 5=20M 6=17M 7=15M 8=12M 9=10M 10=6M
